@@ -159,16 +159,16 @@ case "$GRADE" in
 esac
 emit grade_hint "$GRADE" "$why"
 
-# ── 4. GPU 与图形栈（底线 2：渲染在 NVIDIA 设备）
-GPU="$(nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader 2>/dev/null \
+# ── 4. GPU 与图形栈（底线 2：使用满足渲染要求的加速设备）
+GPU="$(nvidia-smi --query-gpu=index,memory.total,driver_version --format=csv,noheader 2>/dev/null \
         | tr '\n' ';' | sed 's/;$//')"
 emit gpus "$GPU" "nvidia-smi --query-gpu"
 ICD="$(ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json 2>/dev/null | tr '\n' ' ')"
-emit vulkan_icds "$ICD" "ls icd.d（只应有 nvidia_icd.json；lvp/lavapipe 存在时要确认 VK_ICD_FILENAMES 钉住 NVIDIA）"
+emit vulkan_icds "$ICD" "ls icd.d（只应有 nvidia_icd.json；lvp/lavapipe 存在时要确认 VK_ICD_FILENAMES 钉住硬件渲染 ICD）"
 VKDEV="$(command -v vulkaninfo >/dev/null 2>&1 \
-          && vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p' \
+          && vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceType[[:space:]]*=[[:space:]]*//p' \
           | tr '\n' ';' | sed 's/;$//')"
-emit vulkan_devices "$VKDEV" "vulkaninfo --summary 的 deviceName（含 llvmpipe 即软渲染可见）"
+emit vulkan_devices "$VKDEV" "vulkaninfo --summary 的 deviceType（CPU 表示软渲染；不打印设备型号）"
 EGL="$(ls /usr/share/glvnd/egl_vendor.d/ 2>/dev/null | tr '\n' ' ')"
 emit egl_vendors "$EGL" "/usr/share/glvnd/egl_vendor.d（MuJoCo/robosuite 走 EGL 需 10_nvidia.json）"
 IMG_ENV_GFX="$(tr '\0' '\n' < /proc/1/environ 2>/dev/null \

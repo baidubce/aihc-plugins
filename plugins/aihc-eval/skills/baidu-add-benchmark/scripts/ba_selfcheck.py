@@ -80,7 +80,7 @@ HINTS = {
     "video_decodable": ("M9", "视频解码失败、0 帧或帧数与 steps 差太多：确认每步录一帧、进程正常退出让 "
                               "recorder 收尾（被 kill 会留下坏 mp4）"),
     "render_device": ("M10", "GPU 渲染时不得落到 lavapipe / llvmpipe 软渲染，画面不得全黑：见 "
-                             "references/渲染与资产.md，钉 NVIDIA Vulkan ICD、检查相机与光照"),
+                             "references/渲染与资产.md，钉硬件渲染 Vulkan ICD、检查相机与光照"),
     "live_hold_action": ("M5", "shard 日志里有 harness 拒跑实时模式的报错：没实现 get_hold_action 的，按 "
                                "references/适配器指南.md「实时模式」补（绝对控制用 base.repeat_last_hold，增量控制返回"
                                "固定零动作）；VectorStepBenchmark 只支持 sync，交付说明里写明「不支持实时模式」"),
