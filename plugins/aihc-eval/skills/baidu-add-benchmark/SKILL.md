@@ -45,7 +45,7 @@ command、envs、建议资源，供用户在控制台「保存为镜像」后以
 ## harness 基线：vla-eval v0.9.0
 
 引用上游代码与行号一律对齐 tag `v0.9.0`，不读 `main`。harness 0.9.0 要求 Python ≥ 3.11，评测 env 低于 3.11 时
-要另建 env。h090 起 base 镜像（`aihc-eval_base:0.4.0`）不再带 harness，平台 BA 镜像自带该版本 harness，放在
+要另建 env。h090 起 base 镜像（`aihc-eval_base:0.4.0`）不再带 harness，平台 BA 镜像把 平台扩展版 版放在
 `/root/workspace/vla-evaluation-harness`，评测 env 以 `pip install --no-deps -e` 装它（带 `auth_token`）。开发机上先确认版本：
 
 ```bash
@@ -116,8 +116,11 @@ recording DB 与 `work_queue`。所以：
    着色器缓存与集群驱动不匹配，留着只增大镜像）、`~/.nvidia-omniverse`。每次冒烟都会重新生成，最后一次冒烟后再删一遍。
    副产物只删 mtime 晚于开发机启动时间、且确认是本次写入的。更稳的做法是在步 6 第一次写之前，用 `ls -A` 记下
    `/tmp`、`/root`、`/root/.cache`、`<base>/pkgs`、`/root/workspace` 的基线，收尾时与基线比对后再列清单。
-3. **不动**：基础镜像自带的路径（如 `/root/workspace/vla-evaluation-harness`），以及平台生成的文件（code-server、jupyter、
-   ssh、supervisor 日志）。来源拿不准的列给用户，由用户决定删不删。
+3. **平台写入的文件**（保存镜像时会一起进去）：
+   - **必删 `/root/.ssh/environment`**：平台开机写入的整份容器环境变量，里面有这台开发机的令牌（如 `JUPYTER_TOKEN`、`CS_PASS`），不删会被打进评测集镜像。评测时 BA 由平台按 `command` 和 `envs` 启动，不依赖它。
+   - 保留 SSH 登录公钥、平台辅助程序、主机密钥和 sshd 配置，不读不打印密钥内容；误删时通过控制台按服务提供方的恢复流程处理。
+   - 平台还会写这几类，也进镜像，一并删：code-server 的 `/root/.config/code-server/config.yaml`（登录口令）、jupyter 的 `/root/.local/share/jupyter/runtime/`（token）、运行日志（`用户确认的运行日志目录` 下的文件、`/tmp/*---supervisor-*.log`、`/root/.local/share/code-server/{logs,coder-logs}`）。pip.conf 和 `.pydistutils.cfg` 只带镜像站地址，删代理行即可，地址带账号密码时整份删。路径和依据见 baidu-add-model-server 步 7「清理」，只列路径不打印内容，列给用户确认后删。`SSH 服务配置目录` 和 `/root/.jupyter/jupyter_notebook_config.py` 不删。
+   - **不动**基础镜像自带的路径（如 `/root/workspace/vla-evaluation-harness`）。来源拿不准的列给用户，由用户决定删不删。
 4. **验证**：确认没有评测进程在跑后再删。删完激活评测 env，import `vla_eval`（Kit 系加 `isaacsim`），`du -sh` 保留路径，
    把结果写进交付说明。验证时 HOME 和缓存指向临时目录，用完删掉，不在验证过程中再留下残留。Kit 系 import `isaacsim`
    要带 `OMNI_KIT_ACCEPT_EULA=YES` 并 `</dev/null`，否则会停在 EULA 提示，显示 `The EULA was not accepted`。
@@ -128,3 +131,5 @@ recording DB 与 `work_queue`。所以：
 
 **不做**：保存镜像、推送仓库、提交评测、改平台代码（控制面、数据面、base 镜像）。发现 harness 能力不足只写
 issue / PR 草稿给用户，用户确认后才对外提交。脚本与交付说明里不得出现凭据、开发机地址与端口。
+
+公开版清理说明：保留全部现存 SSH 支持文件（只移除 environment 和用户私钥）。额外平台日志目录须先由用户确认，再通过 `PLATFORM_LOG_DIR` 指定；不设置时不会扫描平台私有目录。

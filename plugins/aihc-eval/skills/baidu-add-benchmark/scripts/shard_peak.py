@@ -273,7 +273,7 @@ def sample_loop(args: argparse.Namespace) -> dict | None:
 
 def summarize(args: argparse.Namespace, shards: dict, shm_peak: int, gpu_peak: dict, meta: dict,
               cgroup_peak: int | None = None) -> dict:
-    """把实测峰值换算成 N 个 shard 的建议资源。
+    """把验证峰值换算成 N 个 shard 的建议资源。
 
     Args:
         args: parse_args 的返回值，提供 plan_shards 与 plan_gpus。

@@ -63,8 +63,8 @@ SSH 会话里的 `ray` 常是 `export PATH` 或 `conda activate` 撑起来的，
 
 ## 5. 脚本
 
-取自 MS skill 实测通过的版本，改成函数形式（复用命中时 `return 0`，不退出整份脚本），收口改成本 skill 的
-`scripts/ray_env_check.sh`。BA 侧尚未在非 base 镜像上单独实测。
+取自 MS skill 验证通过的版本，改成函数形式（复用命中时 `return 0`，不退出整份脚本），收口改成本 skill 的
+`scripts/ray_env_check.sh`。BA 侧尚未在非 base 镜像上单独验证。
 
 在本机写成 `setup_ray.sh`，与 `scripts/ray_env_check.sh` 一起 scp 到 `$W/setup/`，root 执行 `bash $W/setup/setup_ray.sh`。幂等，可整份重跑。
 

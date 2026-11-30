@@ -50,7 +50,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ba_checks  # noqa: E402  与本 skill 附带的 scripts/ba_checks.py 逐字节一致
 
-# 一项检查：m 为检查项编号，hint 为不过时的排查方法，actual 为可 JSON 序列化的实测值
+# 一项检查：m 为检查项编号，hint 为不过时的排查方法，actual 为可 JSON 序列化的验证值
 Check = collections.namedtuple("Check", ["name", "passed", "m", "hint", "actual"])
 
 # 检查名 → (编号, 排查方法)。param_match.<子项> 优先用 PARAM_HINTS，没有再退回 param_match
@@ -137,7 +137,7 @@ def _check(name: str, passed: bool, actual: object) -> Check:
     Args:
         name: 检查名，前缀相同的项共用排查方法。
         passed: 本项是否通过。
-        actual: 实测值，原样写进报告。
+        actual: 验证值，原样写进报告。
 
     Returns:
         Check 具名元组。
@@ -827,7 +827,7 @@ def _print_report(checks: list[dict], passed: bool) -> None:
         passed: 整体结论，写在最后一行 RESULT。
 
     Returns:
-        None。失败项附实测值与排查方法。
+        None。失败项附验证值与排查方法。
     """
     for c in checks:
         print(f"{'PASS' if c['passed'] else 'FAIL'} {c['m']}  {c['name']}")

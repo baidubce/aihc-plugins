@@ -17,11 +17,18 @@ KubeRay 的 init 容器与 worker 启动跑的是**裸 `ray`**（`ray start` / `
 | ray | `ray[default]==2.49.2` | 精确等值 |
 | Python | `3.13.12` | patch 级一致 |
 
+另有一条系统依赖：**`wget`**。KubeRay 给 Ray worker 默认注入的存活/就绪探针是一条写死的 exec 命令
+`wget --tries 1 -T <超时> -q -O- http://localhost:52365/api/local_raylet_healthz | grep success`，
+存活探针 initialDelay 30s、period 5s、failureThreshold 120，约 630s 判失败后重建 Pod。镜像里没有 `wget` 时
+Pod 周期性重建，评测最后 startup_timeout，MS 本身不报错。`curl` 替代不了。补装 Ray 时一并确认
+`command -v wget`（`ray_env_check.sh` 会查；`KUBERAY_PROBE=1` 时本地起 ray 验证同一条命令）。
+
 ⚠️ **平台代码里没有任何校验**：声明式的 Ray/Python 版本常量没有读取方。
 不满足时的失败形态是 coordinator 按 hostname 子串 `-workermscustom-worker-` 找 MS 节点，等满 600s，
 最后报「MS 节点不足」——离根因极远。所以这一条必须在改造阶段就断言掉。
 
 **模型环境不受此约束。** 推理栈该是 Python 3.10 + torch 就还是 3.10 + torch，另起一套即可。
+例外是走形态 A（`脚本模板.md`）：模型环境里要装 harness `v0.9.0`，它要求 Python ≥ 3.11（，3.10 装不上。上游是 3.10 时（如 FastWAM）三选一，在 G4 计划里写明：模型环境升到 3.11 以上并按上游自带测试重新验证、另建一套 3.11 环境跑服务、走形态 B。
 不要试图把推理栈迁到 3.13，也不要往 Ray 那个环境里装模型依赖（依赖解析会动 `ray` / `grpcio` / `protobuf`）。
 
 ## 装哪：四个固定落点
@@ -70,7 +77,7 @@ SSH 会话里的 `ray` 常是 `export PATH` 或 `conda activate` 撑起来的，
 用 shell 口径探测会得出「已预置、无需安装」的错误结论，而镜像里根本没有。
 `probe_ray` 同理按 `ray` 的 **shebang 反查解释器**再 import，不依赖 PATH 与 activate。
 
-## 脚本（实测通过）
+## 脚本（验证通过）
 
 落在本地不入库的工作目录，上传到开发机 `/tmp/setup-<name>/` 后 heredoc 执行。**幂等**，可整份重跑。
 

@@ -23,7 +23,7 @@
 #   1. 开发机改造后：bash ray_env_check.sh
 #   2. 交付前清理后复跑：bash /opt/ms-<name>/ray_env_check.sh（误删只有复跑才暴露）
 #
-# 可覆盖：RAY_VERSION / PY_VERSION / EXPECT_RAY / IMG_PATH
+# 可覆盖：RAY_VERSION / PY_VERSION / EXPECT_RAY / IMG_PATH；KUBERAY_PROBE=1 时另起本地 ray 验证探针
 set -uo pipefail
 
 RAY_VERSION="${RAY_VERSION:-2.49.2}"
@@ -111,6 +111,38 @@ for d in /opt/ray-py /opt/uv-python /opt/uv-bin; do
     ok "$d 权限位对非 root 可读可进"
   fi
 done
+
+# 6. KubeRay 给 Ray worker 的默认存活/就绪探针是一条写死的 exec 命令：
+#      wget --tries 1 -T <超时> -q -O- http://localhost:52365/api/local_raylet_healthz | grep success
+#    镜像 PATH 上没有 wget 时探针一直失败，Pod 约每 630s（30s + 5s × 120）被重建，评测以 startup_timeout 失败；
+#    curl 替代不了。纯 CUDA 基础镜像默认没有 wget。
+WGET="$(env -i PATH="$IMG_PATH" HOME=/root bash -c 'command -v wget' 2>/dev/null || true)"
+if [ -n "$WGET" ]; then
+  ok "镜像 PATH 上有 wget（${WGET}，KubeRay 默认探针要用）"
+else
+  bad "镜像 PATH 上没有 wget：KubeRay 默认探针会一直失败，评测 startup_timeout（apt 装 wget，或第 1 层补装后存新 tag）"
+fi
+
+# 7. 可选：KUBERAY_PROBE=1 时本地起一次 ray head，用探针同一条命令打 52365，要返回 success。
+#    会起停一个本地 ray（端口 6390 / 52365），不碰别的进程；服务在跑、端口被占时不要开。
+if [ "${KUBERAY_PROBE:-0}" = 1 ] && [ -n "$FIRST_RAY" ] && [ -n "$WGET" ]; then
+  if env -i PATH="$IMG_PATH" HOME=/root ray start --head --port=6390 --dashboard-agent-listen-port=52365 \
+       --include-dashboard=false --disable-usage-stats >/dev/null 2>&1; then
+    probe=1
+    for _ in $(seq 1 20); do
+      if env -i PATH="$IMG_PATH" HOME=/root bash -c \
+           'wget --tries 1 -T 2 -q -O- http://localhost:52365/api/local_raylet_healthz 2>/dev/null | grep -q success'; then
+        probe=0; break
+      fi
+      sleep 2
+    done
+    env -i PATH="$IMG_PATH" HOME=/root ray stop >/dev/null 2>&1 || true
+    if [ "$probe" = 0 ]; then ok "KubeRay 探针命令返回 success"; echo "KUBERAY_PROBE_OK"
+    else bad "KubeRay 探针命令 40s 内没有返回 success"; echo "KUBERAY_PROBE_FAIL"; fi
+  else
+    bad "本地 ray start --head 起不来，探针没测"; echo "KUBERAY_PROBE_FAIL"
+  fi
+fi
 
 [ "$fail" = 0 ] && echo "RAY_ENV_OK" || echo "RAY_ENV_FAILED"
 exit "$fail"

@@ -51,9 +51,9 @@
      "states": 14,
      "task_description": "pick up the cup and place it on the tray"}
 
-⚠️ 上例的 H/W 是 **RoboDojo 的实值**（已核实：RoboDojo `env_cfg/camera/template.py:2,9,16,23`
+⚠️ 上例的 H/W 是 **RoboDojo 的实值**（已核实：RoboDojo,9,16,23`
 硬编码 `(640, 480)` 且无覆盖入口，harness 全链路不 resize，见 `评测集观测口径.md` §3.7）；
-**换 benchmark 或上游换 pin 必须重查**，查法见 §3.9——到上游仿真器仓库查，不是只能实跑。
+**换 benchmark 或上游换 pin 必须重查**，查法见 §3.9——到上游仿真器仓库查，不是只能运行验证。
 与 `references/开发机改造.md`「自检」一节的示例是同一份口径，两处要一起改。别拿参考 MS
 `robodojo_pi05.py` warmup 里的 224×224 当 benchmark 实发尺寸——那是 openpi 内部 resize
 后的模型输入尺寸；**写成 224 本自检照样全通过**（`obs_spec` 只校验 obs.json 的格式，不校验
@@ -100,20 +100,28 @@ MSG_ERROR = "error"
 MSG_VECTOR_STEP = "vector_step"
 MSG_VECTOR_RESULT = "vector_result"
 
-# v0.9.0 里只有这两个 benchmark 是 `VectorStepBenchmark`（v0.9.0 实测：
+# v0.9.0 里只有这两个 benchmark 是 `VectorStepBenchmark`（v0.9.0 验证：
 # `git grep "VectorStepBenchmark)" v0.9.0 -- src/vla_eval/benchmarks/`）。
 # 它们**必须**拿到 `capabilities.vector_step`，否则客户端连一条 episode 都不跑。
 VECTOR_BENCHMARKS = frozenset({"robodojo", "ocbench"})
 
 # ── benchmark 侧的 action_spec（逐字抄自 tag `v0.9.0` / commit 8798464 的
 # `benchmarks/<name>/benchmark.py:get_action_spec()`）。运行时按构造参数分多套候选
-# （robotwin 的 action_type、calvin 的 absolute_action），HELLO 与**任一**候选兼容即算过。
+# （robodojo 的 action_type、robotwin 的 action_type、calvin 的 absolute_action），
+# HELLO 与**任一**候选兼容即算过。
 # `dims` 为 0 表示不校验长度。**不要照着某个模型改这张表**：它是 benchmark 的事实。
 # harness 侧 `check_specs()` 对不上只产 warning、评测照跑 ⇒ 分数静默错；本用例把它做成硬门禁。
 BENCH_ACTION_SPECS = {
     "robodojo": [
+        # action_type="joint"（默认，v0.9.0 唯一口径）：14D 双臂关节
         {"actions": {"name": "actions", "dims": 14,
                      "format": "absolute_joint_positions_with_grippers"}},
+        # action_type="ee"：16D 双臂末端位姿。**只存在于 平台扩展版 起**的
+        # `RoboDojoBenchmark`，v0.9.0 / 8798464 里没有 `action_type` 参数（验证
+        # 为假）。平台 平台 RoboDojo ee 镜像 起的
+        # BA 镜像跑的就是这一版，故一并收录；其余 harness 版本跑 ee 会直接 TypeError。
+        {"ee_pose": {"name": "ee_pose", "dims": 16,
+                     "format": "dual_eef_pos3_quatwxyz4_gripper1"}},
     ],
     "robotwin": [
         # action_type="qpos"（默认）：14D 双臂关节
@@ -172,10 +180,16 @@ BENCH_ALIASES = {
 # ── 构造参数 → 它实际走哪一套 action spec。上面「与某候选兼容」只说明「MS 的说法是
 # benchmark 的一种可能」；真正跑哪一套由提交评测时的 sub_bench 参数决定。robotwin 默认
 # `action_type="qpos"`，此时 16D 的 `ee_pose` 会被**静默截断**成 14 跑完全程
-# （`robotwin/benchmark.py:521-524`，不报错）；反过来 `ee` 模式 16D 不符才是 ValueError。
+#，不报错）；反过来 `ee` 模式 16D 不符才是 ValueError。
+# ⚠️ robodojo 的 `action_type` 取值是 `joint|ee`（**不叫 `qpos`**），且两边都对不上时
+# `_build_action_dict` 直接 ValueError，不是静默截断；
+# 另有前置条件：`action_type="ee"` 要求 env_cfg 开 `observation.robot.world_ee_state: true`，
+# 否则 `_pack_state raise。所以 robodojo 的 `--bench-param action_type=...` 是把
+# 「MS 声明的口径」钉到「BA 侧实际跑的口径」的唯一手段。
 # 所以 `--bench-param` 传了就把候选收窄到实际那一套，不传只打提示。
 # 值格式：参数名 → {取值: (候选必须含的段, 候选里必须出现的 format)}
 BENCH_PARAM_FILTERS = {
+    "robodojo": {"action_type": {"joint": ({"actions"}, ""), "ee": ({"ee_pose"}, "")}},
     "robotwin": {"action_type": {"qpos": ({"joints"}, ""), "ee": ({"ee_pose"}, "")}},
     "calvin": {"absolute_action": {"false": (set(), "delta_xyz"), "true": (set(), "absolute_xyz")}},
 }
@@ -803,7 +817,7 @@ def http_get(url: str, timeout: float = 10.0, token: str = "") -> tuple:
     """不经代理地 GET 一次（自检环境里代理指向死端口）。
 
     Args:
-        url: 完整 HTTP 地址，如 `http://127.0.0.1:18000/config`。
+        url: 完整 HTTP 地址，如/config`。
         timeout: 请求超时秒数。
         token: Bearer Token，非空时带 `Authorization` 头（平台探活每一步都带）。
 
@@ -1037,7 +1051,9 @@ async def check_action_spec(args: argparse.Namespace, report: Report, info: dict
                 report.note(
                     f"benchmark={key} 的动作口径还由构造参数决定：{ {k: sorted(v) for k, v in filters.items()} }。"
                     "本条只验「MS 声明的段」自洽，**不知道 BA 侧实际传了什么**：robotwin 默认 "
-                    "action_type=qpos 时 16D 的 ee_pose 会被静默截断成 14 跑完全程（不报错）。"
+                    "action_type=qpos 时 16D 的 ee_pose 会被静默截断成 14 跑完全程（不报错）；"
+                    "robodojo 的 action_type 缺省 joint（14D actions），两边对不上时 ValueError 硬失败，"
+                    "且 ee 还要求提交评测的 env_cfg 开 observation.robot.world_ee_state。"
                     "按提交评测的参数用 --bench-param 复跑一遍把它钉住")
             return
         tried.append(f"候选 {sorted(cand)}: " + "; ".join(reasons))
@@ -1485,9 +1501,10 @@ def parse_args(argv: list) -> argparse.Namespace:
                         "表外名字只提示人工核、不判 FAIL）")
     p.add_argument("--bench-param", action="append", default=[],
                    metavar="KEY=VALUE",
-                   help="提交评测时该 benchmark 的构造参数，可重复或逗号分隔（robotwin: action_type=qpos|ee；"
-                        "calvin: absolute_action=true|false）。不传只打提示；传了就把 action_spec 的候选收窄到"
-                        "实际那一套——robotwin 默认 qpos 时 16D 的 ee_pose 会被静默截断成 14、不报错")
+                   help="提交评测时该 benchmark 的构造参数，可重复或逗号分隔（robodojo: action_type=joint|ee；"
+                        "robotwin: action_type=qpos|ee；calvin: absolute_action=true|false）。不传只打提示；"
+                        "传了就把 action_spec 的候选收窄到实际那一套——robotwin 默认 qpos 时 16D 的 ee_pose "
+                        "会被静默截断成 14、不报错；robodojo 默认 joint（14D actions），对不上时 ValueError")
     p.add_argument("--first-frame-budget", type=float, default=30.0, help="首帧耗时预算（秒）")
     p.add_argument("--timeout", type=float, default=120.0, help="单次 recv 超时（秒）")
     p.add_argument("--http-timeout", type=float, default=10.0, help="/config 超时（秒）")
