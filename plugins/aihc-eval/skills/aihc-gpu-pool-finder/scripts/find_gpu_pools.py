@@ -27,25 +27,25 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from aihc_openapi import AihcApiError, AihcClient, load_aksk, normalize_region  # noqa: E402
 
-DEFAULT_CARDS = ["rpbzzz6"]
 POOL_TYPE_NAMES = {"common": "自运维", "dedicatedV2": "全托管"}
 READY_PHASES = ("running", "ready")
-ROOT_QUEUE_PATTERN = re.compile(r"^[0-9a-f]{32}$")
-# 接口里的卡型名与常用叫法不一致的别名，key / value 都是 normalize 后的关键字
-CARD_ALIASES = {}
+SPEC_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")
 WORKERS = 8
 
 
-def normalize(text: str | None) -> str:
-    """去掉非字母数字并转小写，用于卡型模糊匹配。
+def normalize_spec(text: str | None) -> str:
+    """统一完整资源名与短规格标识，不解释或转换商品名称。
 
     Args:
-        text: 原始字符串，可为 None
+        text: 接口规格标识，可含 baidu.com/ 前缀
 
     Returns:
-        归一化后的字符串
+        短规格标识；字段不符合接口规格格式时返回空字符串
     """
-    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+    value = (text or "").strip().lower()
+    if value.startswith("baidu.com/"):
+        value = value[len("baidu.com/"):]
+    return value if SPEC_PATTERN.fullmatch(value) else ""
 
 
 def to_num(value, default: float | None = 0) -> float | None:
@@ -87,8 +87,7 @@ def short_error(error: Exception) -> str:
     Returns:
         不超过 200 字的一行
     """
-    lines = str(error).strip().splitlines() or [type(error).__name__]
-    return lines[-1][:200]
+    return type(error).__name__ + "：查询失败，请检查地域、权限及网络后重试"
 
 
 def list_pools(client: AihcClient) -> list[dict]:
@@ -105,7 +104,7 @@ def list_pools(client: AihcClient) -> list[dict]:
         for pool in client.list_all("DescribeResourcePools", "resourcePools", {"resourcePoolType": pool_type}):
             if pool.get("phase") == "running":
                 pools.append({"region": client.region, "id": pool.get("resourcePoolId"),
-                              "name": pool.get("name"), "type": pool_type})
+                              "name": pool.get("resourcePoolId"), "type": pool_type})
     return pools
 
 
@@ -154,7 +153,10 @@ def parse_node(node: dict, stat: dict | None, managed: bool) -> dict | None:
     free = remaining if available else {}
     return {
         "descriptor": res.get("accleratorDescriptor"),
-        "card_type": res.get("accleratorType"),
+        "card_type": (normalize_spec(res.get("accleratorDescriptor"))
+                      or normalize_spec(res.get("acceleratorDescriptor"))
+                      or normalize_spec(res.get("accleratorType"))
+                      or normalize_spec(res.get("acceleratorType"))),
         "zone": spec.get("zone"),
         "phase": status.get("statusPhase"),
         "known": known,
@@ -203,10 +205,9 @@ def list_queues(client: AihcClient, pool_id: str, managed: bool) -> list[dict]:
         children = queue.get("children") or []
         queue_id = children[0].get("queueId") if managed and children else queue.get("queueId")
         cap, remaining = queue.get("capability") or {}, queue.get("remaining") or {}
-        name = queue.get("queueName") or ""
         result.append({
             "id": queue_id,
-            "name": "(根队列)" if ROOT_QUEUE_PATTERN.match(name) else name,
+            "name": queue_id,
             "type": queue.get("queueType"),
             "opened": bool(queue.get("opened")),
             "gpu_cap": accelerator_counts(cap),
@@ -246,17 +247,17 @@ def scan_pool(client: AihcClient, pool: dict, stats: dict[str, dict]) -> dict:
 
 
 def card_match(card: str, *names: str | None) -> bool:
-    """判断卡型关键字是否命中 descriptor 或卡型名。
+    """按接口规格精确匹配，不匹配商品描述字段。
 
     Args:
-        card: 用户给的卡型关键字
-        names: 待匹配的 descriptor / 卡型名
+        card: 用户给的接口规格标识
+        names: 接口返回的规格标识
 
     Returns:
         是否命中
     """
-    keywords = [normalize(card)] + CARD_ALIASES.get(normalize(card), [])
-    return any(kw in normalize(name) for kw in keywords for name in names if name)
+    spec = normalize_spec(card)
+    return bool(spec) and any(spec == normalize_spec(name) for name in names if name)
 
 
 def queue_gpu(queue: dict, descriptors: set[str]) -> tuple[float, float]:
@@ -315,14 +316,14 @@ def pool_entry(pool: dict, nodes: list[dict], threshold: float) -> dict:
         q_free, q_cap = queue_gpu(queue, descriptors)
         if not (q_cap or q_free) or (threshold and (q_free < threshold or not queue["opened"])):
             continue
-        queues.append({"queue_id": queue["id"], "queue_name": queue["name"], "queue_type": queue["type"],
+        queues.append({"queue_id": queue["id"], "queue_name": queue["id"], "queue_type": queue["type"],
                        "opened": queue["opened"], "gpu_free": q_free, "gpu_total": q_cap,
                        "cpu_free": queue["cpu_free"], "cpu_total": queue["cpu_cap"],
                        "mem_free": queue["mem_free"], "mem_total": queue["mem_cap"]})
     unqueued = [n for n in nodes if n["unqueued"]]
     return {
         "region": pool["region"], "pool_type": POOL_TYPE_NAMES[pool["type"]], "pool_id": pool["id"],
-        "pool_name": pool["name"], "zones": sorted({n["zone"] or "-" for n in nodes}),
+        "pool_name": pool["id"], "zones": sorted({n["zone"] or "-" for n in nodes}),
         "nodes_available": sum(n["available"] for n in nodes), "nodes_total": len(nodes),
         "nodes_unknown": sum(not n["known"] for n in nodes),
         "max_node_free": max(n["gpu_free"] for n in nodes),
@@ -349,11 +350,13 @@ def build_result(regions: list[str], cards: list[str], results: list[dict], min_
     """
     order = {r: i for i, r in enumerate(regions)}
     out_cards, matches = [], []
+    visible_specs = sorted({n["card_type"] for p in results for n in p["nodes"] if n["card_type"]})
+    cards = list(dict.fromkeys(normalize_spec(c) for c in cards)) if cards else visible_specs
     for card in cards:
         summary = {r: {"pools": 0, "gpu_free": 0, "gpu_total": 0, "nodes_unknown": 0} for r in regions}
         pools = []
         for pool in results:
-            nodes = [n for n in pool["nodes"] if card_match(card, n["descriptor"], n["card_type"])]
+            nodes = [n for n in pool["nodes"] if card_match(card, n["card_type"])]
             if not nodes:
                 continue
             entry = pool_entry(pool, nodes, min_free)
@@ -374,17 +377,16 @@ def build_result(regions: list[str], cards: list[str], results: list[dict], min_
         out_cards.append({"card": card, "summary": summary, "pools": pools})
     card_types = []
     for region in regions:
-        seen = {}
-        for node in (n for p in results if p["region"] == region for n in p["nodes"] if n["descriptor"]):
-            seen.setdefault(node["descriptor"], set()).add(node["card_type"] or "-")
-        card_types += [{"region": region, "descriptor": d, "types": sorted(t)} for d, t in sorted(seen.items())]
+        seen = sorted({n["card_type"] for p in results if p["region"] == region
+                       for n in p["nodes"] if n["card_type"]})
+        card_types += [{"region": region, "spec": spec} for spec in seen]
     return {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "regions": regions, "cards": out_cards, "min_free": min_free,
         "pools_scanned": len(results),
         "matches": sorted(matches, key=lambda m: -m["gpu_free"]),
         "card_types": card_types,
-        "errors": errors + [f"{p['region']} {p['name']}: {p['error']}" for p in results if p["error"]],
+        "errors": errors + [f"{p['region']} {p['id']}: {p['error']}" for p in results if p["error"]],
     }
 
 
@@ -501,8 +503,8 @@ def render_md(result: dict) -> str:
         lines += ["", "## 余量未知的节点", "",
                   "公开接口没给这些节点的余量（通常是创建中或未就绪），没有计入空闲，也没有估算。", ""] + unknown
     lines += ["", "## 各地域出现的 GPU 卡型", ""]
-    lines += md_table(["地域", "descriptor", "卡型名"],
-                      [[t["region"], t["descriptor"], ", ".join(t["types"])] for t in result["card_types"]])
+    lines += md_table(["地域", "接口规格标识"],
+                      [[t["region"], t["spec"]] for t in result["card_types"]])
     if result["errors"]:
         lines += ["", "## 扫描失败", ""] + [f"- {e}" for e in result["errors"]]
     return "\n".join(lines) + "\n"
@@ -519,7 +521,8 @@ def main() -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", default="bj", help="地域，逗号分隔，如 bj,su（也认 suzhou / 苏州）")
-    parser.add_argument("--card", default=",".join(DEFAULT_CARDS), help="卡型关键字，逗号分隔，大小写与符号不敏感")
+    parser.add_argument("--card", default="", help="接口规格标识，逗号分隔，如 rtx_rpbzzz6_96g_cgpu；"
+                                                               "可带 baidu.com/ 前缀；省略时列出所有可见规格")
     parser.add_argument("--min-free", type=float, default=0, help="只列空闲卡不少于这个数的资源池与开放队列")
     parser.add_argument("--free-only", action="store_true", help="只列有空闲卡的资源池与开放队列（同 --min-free 1）")
     parser.add_argument("--aksk", help="~/.aihc/aksk.yaml 格式的凭证文件；不传时依次用 BCE_AK/BCE_SK、AIHC_AK/AIHC_SK、"
@@ -528,12 +531,14 @@ def main() -> int:
     parser.add_argument("--format", choices=("md", "json"), default="md", help="输出格式")
     parser.add_argument("--output", help="输出文件路径，不传则打印到标准输出")
     args = parser.parse_args()
+    cards = [normalize_spec(c) for c in args.card.split(",")] if args.card else []
+    if any(not c for c in cards):
+        parser.error("--card 只接受接口规格标识，请先省略该参数查询可见规格")
     try:
         regions = list(dict.fromkeys(normalize_region(r) for r in args.region.split(",") if r.strip()))
         ak, sk = load_aksk(args.aksk, args.account)
     except ValueError as e:
         raise SystemExit(str(e)) from None
-    cards = [c.strip() for c in args.card.split(",") if c.strip()]
     min_free = max(args.min_free, 1 if args.free_only else 0)
 
     pools, stats, errors = [], {}, []

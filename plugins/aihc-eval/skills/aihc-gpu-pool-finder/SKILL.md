@@ -1,68 +1,67 @@
 ---
 name: aihc-gpu-pool-finder
-description: 需要找某卡型有空闲卡的百舸（AIHC）资源池或队列时使用：查账号下哪些资源池 / 队列有指定接口规格（如 rtx_rpbzzz6_96g_cgpu）的卡、哪里还有空闲卡及 CPU / 内存余量、选池选队列跑任务或建开发机前找资源。只读，走百舸公开 OpenAPI，支持北京、苏州等地域。触发词：找资源池、有卡的资源池、空闲卡、可用卡、卡资源、哪个池有卡、哪个队列有卡、GPU 资源池。
+description: 按百舸（AIHC）接口规格标识查找有空闲卡的资源池和队列，例如 rtx_rpbzzz6_96g_cgpu；汇总卡数、CPU 和内存余量，用于提交任务或创建开发机前选池选队列。只读调用公开 OpenAPI，支持北京、苏州等地域。用户提到找资源池、空闲卡、可用卡、卡资源、队列余量、接口规格或 GPU 资源池时使用。
 ---
 
-# 按卡型查找有空闲卡的资源池与队列
+# 按接口规格标识查找资源池与队列
 
-只读，只依赖 Python 3.10+ 标准库。扫描指定地域下 running 状态的自运维（common）和全托管（dedicatedV2）资源池，调用的都是百舸公开 OpenAPI（`aihc.<地域>.baidubce.com`）的查询接口，不建、不改任何资源。
+只读，只依赖 Python 3.10+ 标准库。扫描指定地域下 running 状态的自运维（common）和全托管（dedicatedV2）资源池，只调用百舸公开 OpenAPI（`aihc.<地域>.baidubce.com`）的查询接口，不建、不改资源。
+
+所有筛选、报告和回答均使用接口规格标识，例如 `rtx_rpbzzz6_96g_cgpu` 或完整资源名 `baidu.com/rtx_rpbzzz6_96g_cgpu`。不转换、不推断或展示商品名称及对应关系。用户没有提供规格标识时，先列接口返回的可见规格，请用户选定，不代选。
 
 ```bash
-python3 <skill_dir>/scripts/find_gpu_pools.py [--region bj,su] [--card <接口规格标识>[,...]] [--min-free N | --free-only] [--format md|json] [--output <文件>]
+python3 <skill_dir>/scripts/find_gpu_pools.py --region bj --card rtx_rpbzzz6_96g_cgpu --min-free 1
+python3 <skill_dir>/scripts/find_gpu_pools.py --region bj,su --format json
 ```
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--region` | `bj` | 地域缩写，逗号分隔，如 `bj`、`su`；也认 `suzhou`、`苏州`、`beijing` |
-| `--card` | `rpbzzz6` | 卡型关键字（接口规格标识），按子串匹配 descriptor 或卡型名，忽略大小写和符号 |
-| `--min-free` | 0（全部列出） | 只列空闲卡不少于 N 张的资源池和开放队列；报告末尾另列「空闲卡不少于 N 张的开放队列」 |
+| `--region` | `bj` | 地域缩写，逗号分隔；也认 `beijing`、`suzhou`、`北京`、`苏州` |
+| `--card` | 所有可见接口规格 | 精确匹配接口规格标识，逗号分隔。完整资源名与短规格标识等价，忽略大小写；不使用商品名称、别名或模糊匹配 |
+| `--min-free` | 0（全部列出） | 只列空闲卡不少于 N 张的资源池和开放队列 |
 | `--free-only` | 关 | 同 `--min-free 1` |
-| `--format` | `md` | `json` 输出结构化结果，字段见下文 |
+| `--format` | `md` | `json` 输出结构化结果 |
 | `--output` | 标准输出 | 输出文件路径 |
-| `--aksk` / `--account` | 无 | 用 `~/.aihc/aksk.yaml` 格式的凭证文件时指定；文件里只有一个账号时可以不传 `--account` |
+| `--aksk` / `--account` | 无 | 兼容 `~/.aihc/aksk.yaml` 格式的凭证文件；多个账号时用 `--account` 选定 |
 
 ## 凭证
 
 查找顺序：`--aksk` 文件 → 环境变量 `BCE_AK` + `BCE_SK` → `AIHC_AK` + `AIHC_SK` → `AIHC_AKSK_PATH` 指向的文件 → `~/.aihc/aksk.yaml`。
 
-- 都没有时停下来问用户凭证放在哪里，不要猜路径。
-- 用户给的是 env 文件时，在同一条命令里加载再运行，例如 `( set -a; . <env 文件>; set +a; python3 <skill_dir>/scripts/find_gpu_pools.py --region bj )`。
-- 不读取、不打印凭证内容（不 `cat` 凭证文件，不 `echo $BCE_SK`，不 `env`），不把凭证写进仓库或报告。
-- 凭证文件格式见 `references/aksk.example.yaml`。
+- 找不到时询问用户凭证路径，不猜路径。
+- 用户提供 env 文件时，在同一条命令里加载再运行：`( set -a; . <env 文件>; set +a; python3 <skill_dir>/scripts/find_gpu_pools.py --region bj )`。
+- 不读取或打印凭证内容，不 `cat` 凭证文件、不执行 `env`，不将凭证写入仓库或报告。
+- 文件格式见 `references/aksk.example.yaml`。
 
-## 怎么回答「哪里有 N 张空闲的某卡」
+## 回答空闲卡查询
 
-1. 用 `--card <卡型> --min-free N` 跑一次，看报告末尾「空闲卡不少于 N 张的开放队列」。
-2. 给用户列出资源池名、队列名、队列 ID 和空闲卡数，按空闲卡从多到少排。
-3. 要在单台机器上用 N 张卡（如单机多卡训练、开发机）时，再看资源池行的「单节点最多空闲」是否不少于 N：队列总空闲够，不代表有一台节点空出这么多。
-4. 没有满足条件的队列时如实说没有，再给出这个卡型空闲最多的几个队列，不要换成别的卡型凑数。
+1. 仅接受接口规格标识。省略 `--card` 可列出账号可见的规格，确认后用 `--card <接口规格标识> --min-free N` 查询。
+2. 按空闲卡数降序列出接口规格、地域、资源池 ID、队列 ID、空闲卡数。脚本不输出可能夹带商品名称的资源显示名；`pool_name`、`queue_name` 兼容字段填对应 ID，供用户在控制台定位。
+3. 单机需要 N 张卡时，再检查「单节点最多空闲」不少于 N；队列总空闲够不等于一台节点放得下。
+4. 没有满足条件的队列时如实报告，不换别的规格凑数。
+5. 不复述接口描述字段、资源显示名里的商品名称；不提供对应关系或猜测实际硬件。
 
 ## 输出口径
 
-报告依次是：汇总表（卡型 × 地域的 GPU 余/总及池数）、每个卡型一张明细表、空闲卡达标的开放队列（给了 `--min-free` 时）、余量未知的节点、各地域出现的 GPU 卡型、扫描失败。明细表每个资源池一组行，`行` 列区分资源池 / 队列 / 未入队节点；资源量都是「余/总」，只统计命中卡型的节点。
+报告依次包含接口规格×地域汇总、资源池和队列明细、空闲卡达标的开放队列、余量未知节点、可见接口规格、查询错误。JSON 中 `cards[].card`、`matches[].card`、`card_types[].spec` 均为短接口规格标识。不输出接口 descriptor、品牌或商品描述。
 
-| 列 | 含义与来源 |
+| 字段 | 来源与规则 |
 |---|---|
-| 可用节点/总 | 节点 `statusPhase` 为 running / ready、`nodeHealth` 为真且没有 cordon 才算可用（`DescribeNodes`） |
-| 资源池 GPU / CPU / 内存 | 可用节点余量之和。自运维池取 `DescribeNodes` 的 `nodeResource.remaining`；全托管池 `DescribeNodes` 不返回余量，取 `DescribeResourcePoolOverview` 里同名节点的 `remaining` |
-| 单节点最多空闲 | 资源池里空闲卡最多的那台节点的空闲卡数 |
-| 队列 | `DescribeQueues` 的顶层队列中配置了该卡的；全托管池的队列 ID 是物理队列下的 Elastic 子队列（提交作业用这个），资源取物理队列；`(根队列)` 是池级默认队列 |
-| 队列 GPU | `capability` / `remaining` 的 `acceleratorCardList`；`remaining` 没给该卡时用 `capability - allocated` |
-| 队列 CPU / 内存 | 队列整体余量，不按卡型拆分；`-` 表示接口没返回 |
-| 未入队节点 | 只有全托管池有：可用、但还没绑定队列的节点，可以拿来建队列 |
+| 规格标识 | 从 `DescribeNodes.nodeStatus.nodeResource` 的 `accleratorDescriptor` / `acceleratorDescriptor` 读取完整资源规格；仅接受符合接口规格格式的值，再检查 `accleratorType` / `acceleratorType`。去掉 `baidu.com/` 前缀后精确匹配，不输出未通过格式检查的值 |
+| 可用节点 | `statusPhase` 为 running / ready、`nodeHealth` 为真且没有 cordon |
+| 资源池卡数、CPU、内存 | 可用节点余量之和；优先用 `DescribeNodes.nodeResource.remaining`，缺失时取 `DescribeResourcePoolOverview` 同名节点统计 |
+| 单节点最多空闲 | 命中规格节点的最大空闲卡数 |
+| 队列 | `DescribeQueues` 的顶层队列；全托管池返回物理队列下的 Elastic 子队列 ID，资源量取物理队列 |
+| 队列卡数 | `capability` / `remaining` 的 `acceleratorCardList`；必要时通过节点和队列的接口字段关联计数，描述字段只参与内存中的接口关联，不进入报告 |
+| 队列 CPU、内存 | 队列整体余量，不按规格拆分；`-` 表示接口未返回 |
+| 未入队节点 | 全托管池中可用但未绑定队列的节点 |
 
-`--format json` 的结构：`cards[].summary.<地域>`（`pools`、`gpu_free`、`gpu_total`、`nodes_unknown`）、`cards[].pools[]`（资源池汇总、`max_node_free`、`queues[]`、`unqueued`）、`matches[]`（空闲卡达标的开放队列）、`card_types[]`、`errors[]`。
-
-## 公开接口给不了的，脚本不估算
-
-- **余量未知的节点**：全托管池里创建中或未就绪的节点，总览接口没有它们的统计，脚本记为「余量未知」，单列出来，不计入空闲，也不估算。
-- **池级总览的空闲数不能用**：`DescribeResourcePoolOverview` 里池级 `acceleratorsStatistic.idle` 实测一直是 0，脚本按节点汇总，不读这个字段。
-- **卡型关键字**：用接口规格标识（如 `RPBZZZ6` / `baidu.com/rtx_rpbzzz6_96g_cgpu`）。明细显示「无匹配资源池」时，对照「各地域出现的 GPU 卡型」确认关键字。
+全托管池中创建中或未就绪的节点可能没有余量统计，标为「余量未知」，不计入空闲，也不估算。资源池总览的 `acceleratorsStatistic.idle` 不用于空闲统计，按节点统计。
 
 ## 注意事项
 
-- 自运维池的 Physical / Regular 队列是配额，总量可以大于节点实有卡数，以资源池行为准。
-- 余量是查询那一刻的快照，提交前可能被别人占走；余量够只是必要条件，驱动版本、卡型资源名、RDMA 等是否满足任务要求要另外确认。
-- 借用队列（队列名里带「借用」「随时清理」等字样）上的资源会被回收，跑长任务前告诉用户。
-- 「扫描失败」里单个资源池的 403 通常是账号对该池没有权限，不影响其他池；整个地域失败多半是凭证错误或网络不通，按错误摘要处理。偶发的超时、429、5xx 脚本已自动重试 3 次。
-- 扫描北京全部资源池约需 1～2 分钟。
+- 自运维池的 Physical / Regular 队列是配额，可能大于节点实有卡数，以资源池行为准。
+- 余量是查询时快照；提交前可能变化。驱动、完整资源名、RDMA 等运行要求另行确认。
+- 资源显示名不在报告中展示；是否属于借用队列等使用限制应在控制台通过队列 ID 确认。
+- 查询错误不回显接口的描述原文，避免把商品描述或敏感信息带入报告；检查账号权限、地域和网络后重试。
+- 偶发超时、429、5xx 自动重试 3 次。扫描北京全部资源池约需 1～2 分钟。
