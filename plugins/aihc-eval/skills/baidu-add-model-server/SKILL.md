@@ -99,11 +99,9 @@ git show v0.9.0:src/vla_eval/benchmarks/<name>/benchmark.py | less
   - 键名与协议仍以 `v0.9.0` 为准；
   - 差异写进 `SETUP_INFO`；
   - 不默认走形态 A。
-- ⚠️ **唯一的例外是 robodojo**：平台的 RoboDojo BA 镜像从 平台 RoboDojo ee 镜像跑的是 harness **平台扩展版**，它比 `v0.9.0` 多一个 `RoboDojoBenchmark(action_type="joint"|"ee")` 与整套 ee 口径（`ee_state` 16D / `ee_pose` 16D `dual_eef_pos3_quatwxyz4_gripper1`）。这一条不是「跟随已装版本」，而是 robodojo 的平台事实：
+- ⚠️ **唯一的例外是 robodojo**：平台的 RoboDojo BA 镜像跑的是 harness **平台扩展版**，它比 `v0.9.0` 多一个 `RoboDojoBenchmark(action_type="joint"|"ee")` 与整套 ee 口径（`ee_state` 16D / `ee_pose` 16D `dual_eef_pos3_quatwxyz4_gripper1`）。这一条不是「跟随已装版本」，而是 robodojo 的平台事实：
   - 要 joint（14D）：`v0.9.0` 与 平台扩展版 都能跑，口径相同；
-  - 要 ee（16D）：BA 侧**必须**是 平台 RoboDojo ee 镜像的镜像，`v0.9.0` 传 `action_type=ee` 直接 `TypeError`；且 env_cfg 要开 `observation.robot.world_ee_state: true`；
-  - 平台还在用更早的 BA 镜像时（如 `h090-261112b-assets`），robodojo 只有 joint 14D，处理见步 7 第 7 条；
-  - 怎么判断平台是哪一版：只读调 `DescribeEmbodiedEvalBenchmarks`，看 robodojo 的 `paramsSchema`（JSON 文本，要二次解析）里有没有 `action_type`、枚举是不是 `joint` / `ee`。有就是 ee 版；没有按 joint 版处理；
+  - 要 ee（16D）：平台支持，env_cfg 要开 `observation.robot.world_ee_state: true`。`v0.9.0` 源码里没有 `action_type` 这个参数，ee 口径看 `references/评测集观测口径.md` §3.7，不要因为在 `v0.9.0` 里查不到就判为不支持；
   - 两者取哪套要在 ④/⑥B 里落成 `action_type` + 一份写死 `state_key` 的 yaml（见 `references/评测集观测口径.md` §3.7 开头的对照表与 `references/接入表单.md` 的 ee 变体），差异照样写进 `SETUP_INFO`。
 - 相对 `v0.5.0` 的破坏性变化：
   - `PredictModelServer` 改成 `predict(obs, row)` + `reset_episodes` / `finish_episodes`；
@@ -250,7 +248,7 @@ git show v0.9.0:src/vla_eval/benchmarks/<name>/benchmark.py | less
 
 | 选项 | 说明 |
 |---|---|
-| robodojo | 3 相机 480×640 / `state` 14D / action 14D 绝对关节（`action_type=joint`，默认），vector 协议；`action_type=ee` 时 `ee_state` 16D / `ee_pose` 16D，**仅 平台扩展版 起**（平台 BA 镜像 平台 RoboDojo ee 镜像），且 env_cfg 要开 `world_ee_state` |
+| robodojo | 3 相机 480×640 / `state` 14D / action 14D 绝对关节（`action_type=joint`，默认），vector 协议；`action_type=ee` 时 `ee_state` 16D / `ee_pose` 16D（口径来自 harness 平台扩展版，`v0.9.0` 源码里没有），且 env_cfg 要开 `world_ee_state` |
 | robotwin | `head_camera` / `left_camera` / `right_camera` 3 相机 240×320 / `joint_state` 14D / action 14D（`action_type=ee` 时 16D，开 `send_state` 另发 `states` 16D） |
 | libero | `agentview`（+wrist）/ `states` 8D / action 7D |
 | calvin | `rgb_static`（+gripper）/ `states` 8D / action 7D |
@@ -327,14 +325,7 @@ git show v0.9.0:src/vla_eval/benchmarks/<name>/benchmark.py | less
   4. per-episode 状态按 `row.id`（形态 A）或 `session_id`（形态 B）分桶；推理异常回 ERROR，不回零动作，不关连接。
   5. `get_action_spec()` 的 `format` 逐字等于 benchmark 的值，维度照抄，不套「ee=16 / joint=14」这类记忆数。
   6. MS 声明的口径要与提交评测的构造参数成对。例如 robotwin 声明 16D 时必须传 `action_type=ee`，否则会被静默截断成 14 维。
-  7. RoboDojo 的动作空间看平台 BA 镜像版本（见「规定的 harness 基线」的 robodojo 例外）：
-     - 平台 RoboDojo ee 镜像：模型输出 16D 末端位姿时用 `action_type=ee`（`ee_state` / `ee_pose` 16D，env_cfg 开 `world_ee_state`），joint 和 ee 各写一份 yaml，`state_key` 写死；
-     - 更早的 BA 镜像：只收 14D 绝对关节，没有 `action_type` 参数，传 `ee` 会 `TypeError`。模型输出末端位姿时停下问用户，给三个选项：
-       - 在 MS 内用 FK/IK 转成 14D 关节（需要 URDF、坐标系定义和 IK 求解器，坐标系或四元数顺序不一致时分数会静默偏低）；
-       - 等平台升级到 ee 版 BA 镜像后再接；
-       - 暂不接入。
-
-     不要靠改 `format` 串让检查通过。
+  7. RoboDojo 有 joint 和 ee 两种动作空间（见「规定的 harness 基线」的 robodojo 例外）：模型输出 16D 末端位姿时用 `action_type=ee`（`ee_state` / `ee_pose` 16D，env_cfg 开 `world_ee_state`），joint 和 ee 各写一份 yaml，`state_key` 写死。不要靠改 `format` 串让检查通过。
   8. ⑥C 训练口径要真实透传给推理 CLI，并在启动日志里打一行。
 - **观测对齐（阶段 3.5）**：见 `references/观测对齐.md`。
   - 真实键名只认三个出处：`v0.9.0` 参考 MS 的 `_CAMERA_MAP`、benchmark 实现、`docs/reproductions/`。不认开发机上手工跑通时的命名。
@@ -639,7 +630,7 @@ python3 <skill目录>/scripts/call_eval.py POST CreateEmbodiedEval clientToken=<
 | `/opt/conda` 里有一份 editable 的 vla-eval 0.5.0，就判定整机是 0.5.0 | 逐份列出，以服务实际加载的那份为准（看 `serve.sh` 与服务进程的 Python 环境） |
 | 开发机装着 harness 0.5.0，就照 0.5.0 写服务 | 以 `v0.9.0` 为准核键名与协议，差异写进 `SETUP_INFO`；不默认走形态 A |
 | RoboDojo 的 MS 不声明 `vector_step` | 必须声明并实现 `VECTOR_STEP`/`VECTOR_RESULT`；`--benchmark robodojo` 自检会拦住 |
-| 模型输出末端位姿，就给 RoboDojo 传 `action_type=ee` 或改 `format` 串 | 先查平台 RoboDojo BA 镜像版本：平台 RoboDojo ee 镜像用 `action_type=ee` + `ee_state` 写死的 yaml + env_cfg 开 `world_ee_state`；更早的版本只收 14D 关节，停下问用户（MS 内 FK/IK / 等平台升级 / 暂不接入）。任何情况下都不改 `format` 串 |
+| `v0.9.0` 源码里 RoboDojo 没有 `action_type`，就认为 RoboDojo 只收 14D 关节，让末端位姿模型在 MS 内转成关节，或改 `format` 串 | 平台的 RoboDojo 支持 `action_type=ee`：用 `action_type=ee` + `ee_state` 写死的 yaml + env_cfg 开 `world_ee_state`。任何情况下都不改 `format` 串 |
 | robodojo 的 ee 也照 robotwin 写 `action_type=qpos`，或把 `ee_state` 加进 `state/states/joint_state` 的 fallback 链 | robodojo 取值是 `joint`/`ee`（不叫 `qpos`），对不上直接 ValueError；`ee_state` 不进 fallback 链，一份 yaml 一个 `action_type` |
 | `obs.json` 写 224×224 或模型内部相机名 | RoboDojo 线缆尺寸是 480×640×3，键名用 benchmark 实发的那套；写错时 L1 照样全过 |
 | 训练口径照抄推理 serve 脚本的默认值 | 回训练入口取证，并带 `file:line` |
