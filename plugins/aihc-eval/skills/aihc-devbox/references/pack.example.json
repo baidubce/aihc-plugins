@@ -1,0 +1,8 @@
+{
+  "registry": "ccr-xxxxxxxx-vpc.cnc.bj.baidubce.com",
+  "namespace": "<YOUR_NAMESPACE>",
+  "imageName": "<IMAGE_NAME>",
+  "imageTag": "v0.1.0-ray",
+  "username": "<REGISTRY_USERNAME>",
+  "password": "<REGISTRY_PASSWORD>"
+}
