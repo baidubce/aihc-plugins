@@ -33,7 +33,7 @@ description: 把 VLA 模型做成具身评测可用的自定义镜像模型服�
 - 走步 9 时还需要：
   - 百度智能云 AK/SK；
   - 一个 CCR 企业版实例：VPC 域名、命名空间，以及能推送的账号和密码。没有账号密码时，可以经用户同意用 AK/SK 签临时密码（步 9a 第 4 条）。
-  - 权重所在的 PFS 实例，以及它挂进容器的挂载位置。准备 AK/SK 时一并问，见步 9「通用规则」。
+  - 权重所在的存储（PFS / BOS / CFS / RapidFS）、实例或路径，以及它挂进容器的挂载位置。准备 AK/SK 时一并问，见步 9「通用规则」。
 
 ## 随附文件说明
 
@@ -421,14 +421,14 @@ EVAL_SRC_MOUNT、EVAL_RESULT_MOUNT、CUDA_VISIBLE_DEVICES、PYTHONPATH、MS_PORT
 **通用规则**：
 
 - AK/SK 只放在本机环境变量里：`export BCE_AK=… BCE_SK=… AIHC_ENDPOINT=<地域域名>`。不放到开发机上，因为可写层会进镜像。
-- **准备 AK/SK 等资源时，同一轮问清 PFS 挂载**。让用户准备 AK/SK、`AIHC_ENDPOINT` 的那一轮，一并让用户给出两项：要挂载的 PFS 实例（实例 ID），和挂载位置（容器内的绝对路径，即 `dataSources` 的 `mountPath`）。
+- **准备 AK/SK 等资源时，同一轮问清权重存储和挂载位置**。让用户准备 AK/SK、`AIHC_ENDPOINT` 的那一轮，一并让用户给出：权重所在的存储类型（PFS / BOS / CFS / RapidFS）、对应的实例或路径、容器内的挂载位置（`dataSources` 的 `mountPath`）。
   - 时点：从零开始时在步 0 的 G0（建开发机之前），其余情况在进入步 9 时。本次会话里用户已经给过的不再问，只问缺的。
   - 问法按 `references/交互守则.md`「怎么问」：缺项在一条消息里列齐，一行答完。
-  - 两项都没有默认值，不猜。参考任务的 `dataSources`、文档示例里的 `/mnt/pfs` 都不能直接拿来填；已有开发机上探到的挂载点可以列出来供用户参考，不标推荐，也不直接拿来填。PFS 实例 ID 只认用户给的。
-  - 用在两处：步 0 建开发机时的存储挂载；9d 的 `dataSources`（填这个 PFS 实例和挂载位置）与 `command` 的 `--ckpt`（路径必须在挂载位置之下）。
-  - 两项不是凭据，可以回显，并列进建开发机、创建评测这两次写操作的确认。实例 ID 不写进镜像里的 manifest 和 `SETUP_INFO`。
-  - 权重在 BOS 上时由用户说明，同样问清存储位置和挂载位置。
-  - 两项没给齐，不建开发机（步 0）、不进 9d。9a–9c 保存镜像用不到它们，可以先做。
+  - 存储信息没有默认值，不猜。参考任务的 `dataSources`、文档示例里的 `/mnt/pfs` 都不能直接拿来填；已有开发机上探到的挂载点可以列出来供用户参考，不标推荐，也不直接拿来填。实例 ID、存储路径只认用户给的。
+  - 用在两处：步 0 建开发机时的存储挂载；9d 的 `dataSources`（按存储类型填实例/路径和挂载位置）与 `command` 的 `--ckpt`（路径必须在挂载位置之下）。
+  - 这些信息不是凭据，可以回显，并列进建开发机、创建评测这两次写操作的确认。实例 ID 不写进镜像里的 manifest 和 `SETUP_INFO`。
+  - 权重在 BOS / CFS / RapidFS 上时由用户说明，同样问清类型、实例/路径和挂载位置。
+  - 没给齐，不建开发机（步 0）、不进 9d。9a–9c 保存镜像用不到它们，可以先做。
 - **写操作前逐次确认**。每次写操作前单独列出这几项，等用户点选「确认执行」后才调用：
   - 将创建什么；
   - 在哪个仓库或资源池；
@@ -512,9 +512,14 @@ python3 <skill目录>/scripts/call_eval.py POST CreateEmbodiedEval clientToken=<
   - `modelType=customImage`，不填 `modelName`。
   - `customImage` 包含 `image`（9c 的地址原样填）、`command`、`envs`、`imageConfig`。
 - **`command`**：用步 8 那条，`--ckpt` 写用户给的挂载位置下的权重路径。不写死端口，服务读 `MS_PORT`。
-- **`dataSources`**：把权重所在的存储挂进来，实例和 `mountPath` 填用户给的 PFS 实例和挂载位置（见「通用规则」）。`ckptPath` 不会传给自定义镜像。
-  - 验证成功的自定义镜像评测都是 `type=pfs`。
-  - 平台代码还支持 bos、cfs 等类型，但对外文档只承诺 bos。
+- **`dataSources`**：把权重所在的存储挂进来，按用户给的存储类型填，`mountPath` 用用户给的挂载位置（见「通用规则」）。`ckptPath` 不会传给自定义镜像。
+  - 已验证可用的类型与字段：
+    - `pfs`：`name` 填 PFS 实例 ID，`sourcePath` 填实例内 `/` 开头的路径，`mountPath` 填挂载位置；
+    - `bos`：`sourcePath` 填 `<bucket>/<prefix>`，不带前导 `/`；
+    - `cfs`：`options.cfsInstanceId`、`options.cfsMountPoint` 必填，`sourcePath` 填实例内绝对路径，目录必须事先存在；
+    - `rapidfs`：`name` 填 RapidFS 实例 ID，`sourcePath` 填 Master `ip:port`。
+  - 请求体里不要写 `pfsId`，也不要依赖 `rapidfsSubPath`，控制面会丢弃。
+  - 公开文档已覆盖 BOS / PFS / CFS / RapidFS；文档和代码不一致时以这里的字段为准，不要回复「只支持 BOS」。
 - **`imageConfig`**：
   - 私有镜像带 `username` 和 `password`，两者同时填或同时不填。
   - **密码只放 `imageConfig.password`**，不放进 `envs`，因为 `envs` 在任务详情里会原样返回。
@@ -530,6 +535,7 @@ python3 <skill目录>/scripts/call_eval.py POST CreateEmbodiedEval clientToken=<
   - RoboTwin 走末端位姿时 `params.action_type=ee` 要和 MS 的声明一致（或只靠 MS 经 HELLO 声明、params 不填），不然 16D 会被静默截成 14D。
   - 要录视频时每条加 `recordVideo: true`，取回走 `DescribeEmbodiedEvalVideo`（预签名地址约 15 分钟有效）。录的是仿真器头部相机画面，和模型自己预测的未来帧无关。
 - **其余字段**：资源规格、队列、资源池等字段名以百舸公开 OpenAPI 说明为准。最稳的做法是先只读查一个成功的同类任务（`DescribeEmbodiedEval`），照它的结构改。
+  - **`queueId` 在自运维资源池上填队列名**：资源池 ID 以 `cce-` 开头时，`queueId` 填 `DescribeQueues` 返回的 `queueName`（如 `default`），不是 `queue-` 开头的队列 ID。填成队列 ID 会返回 403 `Forbidden`（`Operation is not allowed`），评测没建出来，改成队列名后换新的 `clientToken` 重提。aihc-gpu-pool-finder 只列队列 ID，队列名用 `python3 <skill目录>/scripts/call_eval.py GET DescribeQueues resourcePoolId=<资源池ID>` 查。全托管资源池照同队列成功评测的写法。
   - 照搬时会连带原任务的队列、资源池、`dataSources`（存储实例和挂载点）、镜像地址和 `--ckpt` 路径。提交前把 `customImage.image`、`command`（含 `--ckpt`）、`dataSources` 的类型 / 实例 / `mountPath`、`modelOverride`、队列和资源池逐项列给用户核对，写进本次写操作的确认里。照搬带出来的 `dataSources` 与用户给的 PFS 实例、挂载位置不一致时，以用户给的为准，差异列进确认。
   - 同一请求体用请求里给的资源池 ID 连续返回 500 时，不要原样重试：查同队列成功过的评测用的是哪种资源池写法（`resourcePoolType` 与对应的资源池 ID），照它改。借用队列上验证改成同队列成功评测的写法后一次建成。
 - **clientToken**：每次新建任务都生成新的；同一次请求因网络错误（退出码 3）重试时沿用原值，避免重复建任务。

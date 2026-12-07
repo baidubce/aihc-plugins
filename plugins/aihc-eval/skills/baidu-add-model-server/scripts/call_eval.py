@@ -38,6 +38,7 @@ import urllib.parse
 import urllib.request
 
 DEFAULT_ENDPOINT = "aihc.bj.baidubce.com"
+USER_AGENT = "aihc-plugins/embodied-eval-openapi"  # 请求来源标识，不参与签名
 
 
 def uri_encode(s, encode_slash=True):
@@ -106,6 +107,7 @@ def call(method, action, params, body=None):
         "x-bce-date": timestamp,
         "version": "v2",
         "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,
         "Authorization": sign(ak, sk, method, host, "/", params, timestamp),
     }
     url = "https://%s/?%s" % (host, urllib.parse.urlencode(params, quote_via=urllib.parse.quote))
