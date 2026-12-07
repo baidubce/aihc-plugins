@@ -1,7 +1,7 @@
 {
   "name": "openvla-libero-spatial",
   "resourcePoolId": "<资源池ID>",
-  "queueId": "<队列ID>",
+  "queueId": "<队列名>",
   "priority": "normal",
   "modelConfig": {
     "modelType": "public",

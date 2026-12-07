@@ -32,11 +32,11 @@ Content-Type: application/json
 |`clientToken`|String|否|Query参数|幂等键，长度不超过 64 字节，规则见下文|
 |`name`|String|是|RequestBody参数|任务名称，不超过 64 字节|
 |`resourcePoolId`|String|是|RequestBody参数|资源池 ID|
-|`queueId`|String|是|RequestBody参数|队列 ID|
+|`queueId`|String|是|RequestBody参数|队列标识。自运维资源池（资源池 ID 以 `cce-` 开头）填队列名，即 `DescribeQueues` 返回的 `queueName`（如 `default`），不是 `queue-` 开头的队列 ID，填队列 ID 会返回 403 `Forbidden`；全托管资源池的写法见 SKILL.md 第 8 节|
 |`resourcePoolType`|String|否|RequestBody参数|资源池类型。使用全托管（Serverless）资源池时填 `serverless`，否则不传|
 |`priority`|String|否|RequestBody参数|任务优先级：`high` / `normal` / `low`，默认 `normal`|
 |`visibleScope`|Integer|否|RequestBody参数|可见范围：`1` 队列内成员可见，`0` 仅创建人可见。默认 `1`|
-|`dataSources`|DataSource[]|否|RequestBody参数|挂载到任务里的数据源，用于读取自己的模型权重。目前只支持 `bos` 类型|
+|`dataSources`|DataSource[]|否|RequestBody参数|挂载到任务里的数据源，用于读取自己的模型权重或数据。支持 `bos`、`cfs`、`pfs`（含 `pfsl1`、`pfsl2`）、`pfsl3`、`rapidfs` 存储挂载和底层为 BOS/PFS/PFS L3/RapidFS 的数据集（`dataset`、`public_dataset`），规则见 DataSource|
 |`modelConfig`|ModelConfig|是|RequestBody参数|模型服务配置|
 |`benchmarkConfigs`|BenchmarkConfig[]|是|RequestBody参数|评测集配置，1～20 个|
 
@@ -199,7 +199,7 @@ version: v2
   "requestId": "3b4c5d6e-7f80-4912-ab3c-4d5e6f7a8b9c",
   "evalId": "em-0123456789ab",
   "name": "openvla-libero-spatial",
-  "jobId": "job-a1b2c3d4e5f6",
+  "jobId": "job-<作业ID>",
   "status": "Succeeded",
   "resourcePoolId": "cce-xxxxxxxx",
   "queueId": "default",
@@ -324,7 +324,7 @@ version: v2
   "evalId": "em-0123456789ab",
   "result": {
     "version": "1",
-    "job_id": "job-a1b2c3d4e5f6",
+    "job_id": "job-<作业ID>",
     "started_at": "2026-11-04T02:01:05Z",
     "finished_at": "2026-11-04T02:43:02Z",
     "video_summary": {"enabled": true, "total": 100, "ready": 100, "failed": 0},
@@ -393,7 +393,7 @@ version: v2
 {
   "requestId": "7f8091a2-b3c4-4d56-ef7a-8b9c0d1e2f3a",
   "videoId": "v-ZW0tMDEyMzQ1Njc4OWFiL3ZpZGVvcy9saWJlcm8tbGliZXJvX3NwYXRpYWwvc2hhcmQwL3Rhc2swMDAwX2VwMDAwMC5tcDQ",
-  "streamUrl": "https://aihc-eval-xxxx-su.su.bcebos.com/results/...?authorization=...",
+  "streamUrl": "https://<预签名地址>",
   "expiresIn": 900,
   "mimeType": "video/mp4",
   "sizeBytes": 1048576
@@ -631,19 +631,41 @@ version: v2
 |`extraArgs`|Object|否|模型推理参数，可填的键见 `DescribeEmbodiedEvalModel` 的 `extraArgsSchema`。没填的键使用平台推荐值|
 
 ## DataSource
-挂载到评测任务里的数据源。目前只支持 BOS。
+挂载到评测任务里的数据源，用于读取自己的模型权重或数据。支持两类：
+
+* 存储挂载：`bos`、`cfs`、`pfs`（`pfsl1`、`pfsl2` 与之等价）、`pfsl3`、`rapidfs`。
+* 数据集：`dataset`（自己的数据集）、`public_dataset`（公共数据集）。支持底层存储为 BOS、PFS、PFS L3、RapidFS 的数据集。
+
+其他类型（如 `nfs`、`alluxio`、`hostpath`）返回 400。类型区分大小写，只能用小写。
 
 |参数名称|类型|是否必须|说明|
 |-|-|-|-|
-|`type`|String|是|数据源类型，目前只能是 `bos`|
-|`sourcePath`|String|是|BOS 路径，格式 `<bucket>/<prefix>`，如 `my-bucket/ckpt/openvla-ft`|
-|`mountPath`|String|是|容器内的挂载路径，以 `/` 开头，每一段只能包含字母、数字、`_`、`-`，如 `/mnt/ckpt`|
-|`name`|String|否|数据源名称|
-|`id`|String|否|数据源 ID|
-|`options`|Object|否|挂载选项。BOS 可以填 `{"readOnly": true}`|
+|`type`|String|是|数据源类型，取值见上|
+|`sourcePath`|String|条件必须|存储侧路径，`dataset`、`public_dataset` 不填，其他类型必填。`bos` 为 `<bucket>/<prefix>`（不带前导 `/`），如 `my-bucket/ckpt/openvla-ft`；`cfs`、`pfs`、`pfsl1`、`pfsl2`、`pfsl3` 为 `/` 开头的绝对路径；`rapidfs` 为实例 Master 地址 `ip:port`|
+|`mountPath`|String|条件必须|容器内的挂载路径，以 `/` 开头，每一段只能包含字母、数字、`_`、`-`，如 `/mnt/ckpt`。`dataset` 不填时使用该数据集版本的默认挂载路径，`public_dataset` 不填时由平台按数据集版本确定，此时 `ckptPath` 不能指向该数据集；其他类型必填|
+|`name`|String|条件必须|`pfs`、`pfsl1`、`pfsl2` 填 PFS 实例 ID，`rapidfs` 填 RapidFS 实例 ID；`pfsl3` 必须为空；其他类型不填|
+|`id`|String|条件必须|数据集 ID，`dataset`、`public_dataset` 必填|
+|`options`|Object|否|挂载选项，见下表|
 
-* 当前账号需要对该 BOS 路径有读权限，建议桶与任务在同一地域。
-* `/mnt/aihc-eval` 及其下的子路径、`/mnt/aihc-eval-result` 由平台使用，不能作为 `mountPath`。
+`options` 的字段：
+
+|参数名称|类型|说明|
+|-|-|-|
+|`readOnly`|Boolean|存储挂载是否只读，默认 `false`。数据集按当前用户对数据集的权限挂载，填了无效|
+|`cfsInstanceId`|String|`cfs` 必填，CFS 实例 ID|
+|`cfsMountPoint`|String|`cfs` 必填，CFS 挂载点地址|
+|`pfsL3InstanceId`|String|`pfsl3` 必填，PFS L3 实例 ID|
+|`pfsL3MountPoint`|String|`pfsl3` 必填，L3 挂载点域名|
+|`pfsL3MountOptions`|String|`pfsl3` 选填，挂载参数|
+|`datasetVersion`|String|`dataset`、`public_dataset` 选填，数据集服务分配的版本号（如 `"1"`），不是版本 ID，也不是创建版本时自己起的名字（如 `v1`）；不填取最新版本|
+
+* 存储需与资源池在同一地域，CFS、PFS L3 还需与资源池在同一 VPC；资源池需装好对应插件（BOS 需 BOS 存储插件，PFS L3 需 pfsl3 存储插件，RapidFS 需 fluid）；PFS 实例需绑定到资源池；CFS 路径需事先存在。
+* 资源池「数据挂载配置」关闭「直接挂载存储」时，任何评测都无法创建（平台自身也以存储方式挂载 BOS），返回 400；关闭「挂载数据集」时，带数据集的任务无法创建。
+* 同一任务内 `mountPath` 不能重复，重复时返回 400。
+* `pfsl3` 的 `name` 不为空、`cfs`/`pfsl3` 路径格式不对、PFS 实例未绑定资源池等，由百舸训练服务在创建时拒绝，返回 500 `InternalError`，`message` 带训练侧原因。这类错误重试无效，需要改参数。
+* CFS 路径不存在、资源池没装对应插件时，任务可能创建成功，但会卡在启动阶段，需要自行排查。
+* 数据集按当前用户对该数据集的权限挂载：只有读权限时只读挂载；公共数据集一律只读。创建时校验 `dataset` 属于当前账号且当前用户可访问，版本号不存在返回 400。
+* `/mnt/aihc-eval` 及其下的子路径、`/mnt/aihc-eval-result` 由平台使用，不能作为 `mountPath`。传入 `/mnt/aihc-eval-result` 不报错，但会被平台的挂载替换。
 
 ## Resource
 |参数名称|类型|是否必须|说明|
@@ -661,7 +683,7 @@ GPU 卡型需要与队列里实际的卡一致。各模型、评测集支持的�
 |`evalId`|String|评测任务 ID|
 |`name`|String|任务名称|
 |`status`|String|任务状态，见「任务状态」|
-|`resourcePoolId` / `queueId` / `resourcePoolType`|String|资源池、队列、资源池类型|
+|`resourcePoolId` / `queueId` / `resourcePoolType`|String|资源池、队列、资源池类型。`queueId` 回显创建时传入的值，自运维资源池上是队列名|
 |`priority`|String|优先级|
 |`visibleScope`|Integer|可见范围|
 |`creator`|String|创建人用户名|
@@ -703,7 +725,7 @@ GPU 卡型需要与队列里实际的卡一致。各模型、评测集支持的�
 |6|收到 `SIGTERM` 后 30 秒内退出|停止任务时被强制结束|
 |7|镜像内 Ray 版本为 2.49.2、Python 版本为 3.13.12|Ray 集群连接失败|
 |8|不依赖外网，不依赖 `HF_ENDPOINT`，不假设 `HF_HOME` 可写|下载模型失败或写文件报只读错误|
-|9|权重放在 BOS，通过 `dataSources` 挂载，并在 `command` 里写上权重路径。`ckptPath` 不会传给自定义镜像|镜像用内置的默认权重启动，分数与预期不符|
+|9|权重放在存储或数据集里，通过 `dataSources` 挂载，并在 `command` 里写上权重路径。`ckptPath` 不会传给自定义镜像|镜像用内置的默认权重启动，分数与预期不符|
 |10|容器的 hostname 能被解析|600 秒后失败|
 
 带 `imageConfig` 的私有镜像必须在 `ccr-registry.baidubce.com` 上。

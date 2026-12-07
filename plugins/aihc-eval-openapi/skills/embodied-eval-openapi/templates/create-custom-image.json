@@ -1,7 +1,7 @@
 {
   "name": "my-model-server-libero-spatial",
   "resourcePoolId": "<资源池ID>",
-  "queueId": "<队列ID>",
+  "queueId": "<队列名>",
   "priority": "normal",
   "dataSources": [
     {"type": "bos", "sourcePath": "<bucket>/<权重所在前缀>", "mountPath": "/mnt/ckpt", "options": {"readOnly": true}}
