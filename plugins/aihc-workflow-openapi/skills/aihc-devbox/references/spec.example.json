@@ -1,0 +1,23 @@
+{
+  "name": "my-pipeline-devbox",
+  "creator": "<YOUR_USERNAME>",
+  "region": "bj",
+  "pool": "<POOL_ID>",
+  "queue": "<QUEUE_ID>",
+  "accelType": "baidu.com/rtx_rpbzzz6_96g_cgpu",
+  "accelCount": 1,
+  "cpus": 16,
+  "memory": 100,
+  "shm": 64,
+  "cdsGB": 200,
+  "image": "<IMAGE_URL>",
+  "imageType": 0,
+  "blb": "<BLB_ID>",
+  "accessPort": 47120,
+  "workspaceDir": "/root/workspace",
+  "pfs": {
+    "pfsId": "<PFS_ID>",
+    "sourcePath": "/",
+    "mountPath": "/mnt/pfs"
+  }
+}

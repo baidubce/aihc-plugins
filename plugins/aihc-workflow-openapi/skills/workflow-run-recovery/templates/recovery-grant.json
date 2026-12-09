@@ -1,0 +1,35 @@
+{
+  "status": "pending-customer-confirmation",
+  "status_note": "默认待确认；只有客户明确确认后，才能由客户把 status 改成 approved-bounded-recovery。填好占位符的模板不是客户已确认的凭证。",
+  "parent_authorization": "<上级授权文件路径；没有就写 none>",
+  "diagnosis": {
+    "run_id": "<运行 ID>",
+    "classification": "<platform_eviction_before_compute 或 platform_eviction_mid_run；未定失败不可重试，不适用本模板>",
+    "failure_events_quote": "<失败事件原文，逐字引用>",
+    "compute_produced": "<按已完成节点数、成功节点与底层作业存在性填 true 或 false；不要照抄>",
+    "business_score": "<按分类填；平台驱逐填 not_scored>"
+  },
+  "allow": [
+    "复用已建模板新建运行，不重建模板",
+    "计算中驱逐时，先把工作目录有界隔离移动到 <隔离目录>（移动不删除，逐文件大小与内容摘要前后一致，目标必须不存在，拒绝符号链接）",
+    "最多 <N> 次尝试，两次间隔至少 15 分钟，一次只跑一个运行"
+  ],
+  "preconditions": [
+    "目标对象前缀为空（列表读回证明）",
+    "工作目录不存在或已完成隔离移动",
+    "控制回路没有未处理请求",
+    "模板、镜像与输入证据仍与上一次一致"
+  ],
+  "forbidden": [
+    "放宽判据、把隔离产物当成功证据、把环境失败记成业务通过或失败",
+    "删除任何失败证据、隔离目录或他人资源",
+    "盲目重放未知写结果",
+    "重建模板、换资源池或队列、申请加速卡"
+  ],
+  "stop_rules": [
+    "同形状平台驱逐用完次数即停，记未完成（平台原因）",
+    "出现非平台签名且有计算证据的失败即停，先归因",
+    "任何写结果未知先回读再决定"
+  ],
+  "evidence": "<证据目录>"
+}

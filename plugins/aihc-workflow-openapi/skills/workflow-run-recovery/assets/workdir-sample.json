@@ -1,0 +1,9 @@
+{
+  "description": "隔离移动的样例工作目录描述；用 scripts/quarantine_move.py --sample-from 本文件 --sample-dir <临时目录> 物化后再做预演或移动。",
+  "files": {
+    "context.json": "{\n  \"dataset_format\": \"jsonl\",\n  \"row_count\": 2,\n  \"run_token\": \"<run-token>\"\n}",
+    "images/placeholder-note.txt": "placeholder for a generated thumbnail; text only so the bundle stays text-encodable\n",
+    "metadata.claim.json": "{\n  \"stage\": \"step2\",\n  \"attempt_token\": \"<token>\"\n}",
+    "prepared.jsonl": "{\"original\": {\"sample_id\": \"<sample-0>\"}, \"result\": {\"input_error\": \"\"}}\n"
+  }
+}

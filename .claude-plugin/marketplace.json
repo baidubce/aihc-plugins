@@ -19,6 +19,12 @@
       "source": "./plugins/aihc-eval-openapi",
       "description": "百舸具身评测 OpenAPI 实践：以苏州地域为例，给出评测任务的调用顺序、签名与幂等、CreateEmbodiedEval 请求体（预置模型、自有权重、自有镜像、全托管资源池）、结果与回放视频读取和常见报错排查。",
       "version": "0.2.1"
+    },
+    {
+      "name": "aihc-workflow-openapi",
+      "source": "./plugins/aihc-workflow-openapi",
+      "description": "百舸工作流与数据管线工具集：提供 11 个工作流 OpenAPI 调用管理（workflow-openapi）、数据处理管线 CPU/GPU 拆解与模板派生提交（pipeline-decompose）、运行失败归因、有界恢复与独立验收（workflow-run-recovery）、空闲 GPU 与同池配对 CPU 队列查询（aihc-gpu-pool-finder），以及开发机创建、SSH、环境清理、打镜像与安全删除（aihc-devbox）。工作流接口与随附脚本限北京地域。",
+      "version": "0.3.2"
     }
   ]
 }

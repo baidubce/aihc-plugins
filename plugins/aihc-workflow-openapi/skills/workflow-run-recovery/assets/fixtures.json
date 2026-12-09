@@ -1,0 +1,721 @@
+{
+  "cases": {
+    "control-loop-fault": {
+      "bos": {
+        "records": []
+      },
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0021",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0022",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0023",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0024",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "failed"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "failed",
+        "completedNodeCount": 3,
+        "createdAt": "<时间戳>",
+        "failureEvents": "[workflow-event] WorkflowFailed\n[workflow-event] WorkflowNodeFailed: Failed node <template>-step4.unified-wait-job: main: Error (exit code 1)",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      },
+      "validator": {
+        "all_passed": false,
+        "results": [
+          {
+            "checks": {
+              "check_01": true,
+              "check_02": false,
+              "check_03": true,
+              "check_04": true,
+              "check_05": true,
+              "check_06": true,
+              "check_07": true,
+              "check_08": true,
+              "check_09": true,
+              "check_10": true,
+              "check_11": true
+            },
+            "sample_id": "<sample-0>"
+          }
+        ]
+      },
+      "verify_args": {
+        "expect_objects": 2,
+        "expect_rows": 1
+      }
+    },
+    "controlled-business-failure": {
+      "acceptance": {
+        "bos_delivery_complete": false,
+        "dataset_delivery_error": "<交付错误码>",
+        "error_row_count": 1,
+        "input_row_count": 1,
+        "original_columns_retained": true,
+        "output_row_count": 1
+      },
+      "bos_list": [],
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0031",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0032",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0033",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0034",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "failed"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "failed",
+        "completedNodeCount": 3,
+        "createdAt": "<时间戳>",
+        "failureEvents": "[workflow-event] WorkflowFailed\n[workflow-event] WorkflowNodeFailed: Failed node <template>-step4.unified-wait-job: main: Error (exit code 1)",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      }
+    },
+    "eviction-before-compute": {
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "failed"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "failed",
+        "completedNodeCount": 0,
+        "createdAt": "<时间戳>",
+        "failureEvents": "[workflow-event] WorkflowFailed\n[workflow-event] WorkflowNodeFailed: Failed node <template>-step1.unified-wait-job: Pod was rejected: The node had condition: [DiskPressure].\n[workflow-event] WorkflowNodeFailed: Failed node <template>-step1.unified-wait-job: Pod was rejected: The node had condition: [DiskPressure].\n",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      }
+    },
+    "eviction-before-compute-ephemeral": {
+      "job_probe": {
+        "http": 404,
+        "jobId": "job-placeholder-0002",
+        "response": {
+          "code": "ResourceNotFound",
+          "message": "Resource not found."
+        }
+      },
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0002",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "failed"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "failed",
+        "completedNodeCount": 0,
+        "createdAt": "<时间戳>",
+        "failureEvents": "[workflow-event] WorkflowFailed\n[workflow-event] WorkflowNodeFailed: Failed node <template>-step1.unified-wait-job: The node was low on resource: ephemeral-storage. Threshold quantity: <阈值>, available: <可用量>Ki.",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      }
+    },
+    "eviction-mid-run": {
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0011",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-0012",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "failed"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "omitted"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "failed",
+        "completedNodeCount": 1,
+        "createdAt": "<时间戳>",
+        "failureEvents": "[workflow-event] WorkflowFailed\n[workflow-event] WorkflowNodeFailed: Failed node <template>-step2.unified-wait-job: The node was low on resource: ephemeral-storage. Threshold quantity: <阈值>, available: <可用量>Ki.",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      }
+    },
+    "success-derived": {
+      "bos": {
+        "records": [
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-b-full/thumbs/<left>.jpg",
+            "method": "GET"
+          },
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-b-full/thumbs/<right>.jpg",
+            "method": "GET"
+          },
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-b-full/dataset/final.jsonl",
+            "method": "GET"
+          }
+        ]
+      },
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-derived-1",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-derived-2",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-derived-3",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-derived-4",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "succeeded",
+        "completedNodeCount": 4,
+        "createdAt": "<时间戳>",
+        "failureEvents": "",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      },
+      "validator": {
+        "all_passed": true,
+        "results": [
+          {
+            "checks": {
+              "check_01": true,
+              "check_02": true,
+              "check_03": true,
+              "check_04": true,
+              "check_05": true,
+              "check_06": true,
+              "check_07": true,
+              "check_08": true,
+              "check_09": true,
+              "check_10": true,
+              "check_11": true
+            },
+            "sample_id": "<sample-0>"
+          },
+          {
+            "checks": {
+              "check_01": true,
+              "check_02": true,
+              "check_03": true,
+              "check_04": true,
+              "check_05": true,
+              "check_06": true,
+              "check_07": true,
+              "check_08": true,
+              "check_09": true,
+              "check_10": true,
+              "check_11": true
+            },
+            "sample_id": "<sample-1>"
+          }
+        ]
+      },
+      "verify_args": {
+        "expect_objects": 3,
+        "expect_rows": 2
+      }
+    },
+    "success-full": {
+      "bos": {
+        "records": [
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-a-full/thumbs/<left>.jpg",
+            "method": "GET"
+          },
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-a-full/thumbs/<right>.jpg",
+            "method": "GET"
+          },
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-a-full/dataset/final.jsonl",
+            "method": "GET"
+          }
+        ]
+      },
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-full-1",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-full-2",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-full-3",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-full-4",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "succeeded",
+        "completedNodeCount": 4,
+        "createdAt": "<时间戳>",
+        "failureEvents": "",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      },
+      "validator": {
+        "all_passed": true,
+        "results": [
+          {
+            "checks": {
+              "check_01": true,
+              "check_02": true,
+              "check_03": true,
+              "check_04": true,
+              "check_05": true,
+              "check_06": true,
+              "check_07": true,
+              "check_08": true,
+              "check_09": true,
+              "check_10": true,
+              "check_11": true
+            },
+            "sample_id": "<sample-0>"
+          },
+          {
+            "checks": {
+              "check_01": true,
+              "check_02": true,
+              "check_03": true,
+              "check_04": true,
+              "check_05": true,
+              "check_06": true,
+              "check_07": true,
+              "check_08": true,
+              "check_09": true,
+              "check_10": true,
+              "check_11": true
+            },
+            "sample_id": "<sample-1>"
+          }
+        ]
+      },
+      "verify_args": {
+        "expect_objects": 3,
+        "expect_rows": 2
+      }
+    },
+    "success-smoke": {
+      "bos": {
+        "records": [
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-a-smoke/thumbs/<left>.jpg",
+            "method": "GET"
+          },
+          {
+            "content_length": 1024,
+            "expected_bytes": 1024,
+            "http": 200,
+            "key": "<prefix>/case-a-smoke/dataset/final.jsonl",
+            "method": "GET"
+          }
+        ]
+      },
+      "nodes": {
+        "nodes": [
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-smoke-1",
+            "jobType": "RayJob",
+            "name": "step1",
+            "nodeId": "node-step1",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-smoke-2",
+            "jobType": "RayJob",
+            "name": "step2",
+            "nodeId": "node-step2",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-smoke-3",
+            "jobType": "RayJob",
+            "name": "step3",
+            "nodeId": "node-step3",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          },
+          {
+            "finishedAt": "<时间戳>",
+            "jobId": "job-placeholder-success-smoke-4",
+            "jobType": "RayJob",
+            "name": "step4",
+            "nodeId": "node-step4",
+            "nodeType": "DAG",
+            "queueId": "<queue-id>",
+            "resourcePoolId": "<pool-id>",
+            "startedAt": "<时间戳>",
+            "status": "succeeded"
+          }
+        ]
+      },
+      "run": {
+        "argoPhase": "succeeded",
+        "completedNodeCount": 4,
+        "createdAt": "<时间戳>",
+        "failureEvents": "",
+        "finishedAt": "<时间戳>",
+        "id": "run-placeholder"
+      },
+      "validator": {
+        "all_passed": true,
+        "results": [
+          {
+            "checks": {
+              "check_01": true,
+              "check_02": true,
+              "check_03": true,
+              "check_04": true,
+              "check_05": true,
+              "check_06": true,
+              "check_07": true,
+              "check_08": true,
+              "check_09": true,
+              "check_10": true,
+              "check_11": true
+            },
+            "sample_id": "<sample-0>"
+          }
+        ]
+      },
+      "verify_args": {
+        "expect_objects": 2,
+        "expect_rows": 1
+      }
+    }
+  },
+  "description": "脱敏样例集合，形状取自真实运行证据，ID 一律占位；顶层 cases 下每个场景一个键。随附的样例工作目录改由 assets/workdir-sample.json 描述，用 scripts/quarantine_move.py --sample-from 物化后再预演或移动。"
+}

@@ -1,0 +1,6 @@
+{
+  "plugin": "aihc-workflow-openapi",
+  "version": "0.3.2",
+  "marketplace": "aihc-plugins",
+  "repo": "baidubce/aihc-plugins"
+}

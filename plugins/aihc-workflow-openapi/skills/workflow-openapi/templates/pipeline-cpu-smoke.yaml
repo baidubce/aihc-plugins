@@ -1,0 +1,57 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# 工作流最小可运行模板（北京实测可跑通的结构）
+# 用法：复制一份，把 <队列ID>、<镜像地址> 换成用户确认过的值（镜像里要有 python3），
+#       整份作为 YAML 原文放进 CreatePipeline / UpdatePipeline 请求体的 manifest 字段。
+# 作业：1 个 RayJob Head（4 核 CPU、16 GiB 内存、4 GiB 共享内存，不用 GPU），打印一行后 sleep 60 秒退出。
+# 副作用（使用前告知用户，由用户决定保留或修改）：
+#   - spec 中固定写有 autoCreatePVC: true，运行时会自动创建 PVC；
+#   - 带有 create-from-aihcp、log-collection 标签和 priority: normal；
+#   - 删除运行记录后 PVC 等附带资源是否残留未验证，结束后请到控制台核对；
+#   - 改动这些字段后的模板未实测能否跑通。
+version: v1
+kind: PipelineTemplate
+taskTemplates:
+- name: wf-smoke
+  type: CustomTask
+  spec:
+    queue: <队列ID>
+    priority: normal
+    jobType: RayJob
+    command: python3 -c "import time; print('workflow-openapi-smoke', flush=True); time.sleep(60); print('done', flush=True)"
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: <镜像地址>
+        resources:
+        - name: cpu
+          quantity: 4
+        - name: memory
+          quantity: 16
+        - name: sharedMemory
+          quantity: 4
+        envs:
+        - name: LOG_COLLECTION
+          value: 'true'
+    datasources: []
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: 'true'
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+tasks:
+- name: wf-smoke-task
+  taskTemplateName: wf-smoke

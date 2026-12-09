@@ -1,0 +1,20 @@
+{
+  "name": "aihc-workflow-openapi",
+  "version": "0.3.2",
+  "description": "百舸工作流与数据管线工具集：提供 11 个工作流 OpenAPI 调用管理（workflow-openapi）、数据处理管线 CPU/GPU 拆解与模板派生提交（pipeline-decompose）、运行失败归因、有界恢复与独立验收（workflow-run-recovery）、空闲 GPU 与同池配对 CPU 队列查询（aihc-gpu-pool-finder），以及开发机创建、SSH、环境清理、打镜像与安全删除（aihc-devbox）。工作流接口与随附脚本限北京地域。",
+  "author": {
+    "name": "Baidu AI Cloud AIHC",
+    "url": "https://cloud.baidu.com/product/aihc.html"
+  },
+  "homepage": "https://github.com/baidubce/aihc-plugins",
+  "repository": "https://github.com/baidubce/aihc-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "aihc",
+    "workflow",
+    "pipeline",
+    "openapi",
+    "run-recovery"
+  ],
+  "displayName": "百舸工作流 OpenAPI"
+}

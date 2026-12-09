@@ -1,0 +1,532 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+# H2R (Human-to-Robot) 数据合成 Pipeline
+# 将 <原始数据> 自动合成为 <目标数据>（<数据格式>）
+#
+# DAG 结构（菱形）：
+#   step1-preprocess (CPU)   step2-mask-inpaint (GPU)
+#          ↓                          ↓
+#          └──── step3-retarget (GPU) ──┐
+#                       ↓               ↓
+#             step4-merge(CPU) step5-demo(GPU)
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址（本模板示例调用 <代码入口>，需使用包含该入口的镜像；若镜像只有单步入口，需在 command 中用 @ray.remote 子进程包装）
+  defaultValue: <YOUR_IMAGE_URL>
+
+- name: priority
+  type: string
+  defaultValue: high
+
+- name: cpu_queue_id
+  type: string
+  hint: CPU 步骤队列 ID（S1/S2/S6/S8 纯 CPU 步骤，填同一全托管资源池下的 CPU 队列）
+  defaultValue: <YOUR_CPU_QUEUE_ID>
+
+- name: gpu_queue_id
+  type: string
+  hint: GPU 步骤队列 ID（S3 <步骤 A> / S4 <步骤 B> / S5 <步骤 C> / S7 <步骤 D>，填同一全托管资源池下的 GPU 队列）
+  defaultValue: <YOUR_GPU_QUEUE_ID>
+
+- name: gpu_card_resource
+  type: string
+  hint: K8s GPU 资源名，用接口规格标识
+  defaultValue: baidu.com/rtx_rpbzzz6_96g_cgpu
+
+- name: pfs_id
+  type: string
+  hint: PFS 实例 ID（跨 step 共享中间产物，必填）
+  defaultValue: <YOUR_PFS_ID>
+
+- name: pfs_source_path
+  type: string
+  hint: PFS 内的目录路径
+  defaultValue: <PFS 目录>
+
+- name: pfs_mount_path
+  type: string
+  hint: PFS 挂载到容器内的路径
+  defaultValue: <PFS 挂载路径>
+
+- name: pfs_base_dir
+  type: string
+  hint: PFS 下的工作根目录，所有中间产物和最终产物写到这里
+  defaultValue: <PFS 工作根目录>
+
+- name: raw_data_root
+  type: string
+  hint: 输入数据根目录（<数据格式>，每个子目录一个 episode）；使用镜像自带样例数据时填镜像内的样例数据目录
+  defaultValue: <样例数据目录>
+
+- name: run_id
+  type: string
+  hint: 本次跑批唯一标识，每次必须不同；用于隔离 workspace 和产物
+  defaultValue: 20261203-run1
+
+- name: code_root
+  type: string
+  hint: 镜像内代码根目录，固定不改
+  defaultValue: <代码根目录>
+
+- name: target_fps
+  type: string
+  defaultValue: "30.0"
+
+- name: action_skip
+  type: string
+  defaultValue: "5"
+
+- name: num_gpus_mask_inpaint
+  type: string
+  hint: S3+S4 每个 task 占用 GPU 数（0.5=每张卡同时跑 2 个 episode）
+  defaultValue: "0.5"
+
+- name: num_gpus_retarget
+  type: string
+  hint: S5 每个 task 占用 GPU 数（<步骤 C> 约 4GB，0.25 即可）
+  defaultValue: "0.25"
+
+- name: num_gpus_demo
+  type: string
+  hint: S7 每个 task 占用 GPU 数（约 4GB，0.25 即可）
+  defaultValue: "0.25"
+
+- name: head_cpu
+  type: int
+  defaultValue: 6
+
+- name: head_memory
+  type: int
+  defaultValue: 24
+
+- name: shared_memory
+  type: int
+  defaultValue: 12
+
+- name: submitter_backoff_limit
+  type: int
+  defaultValue: 3
+
+taskTemplates:
+
+# ---- step1: S1(load) + S2(align) —— CPU 预处理 ----
+- name: preprocess-template
+  type: CustomTask
+  inputs:
+  - name: worker_replicas
+    type: int
+    hint: CPU worker 数，= 同时并发处理的 episode 数
+    defaultValue: 4
+  - name: worker_cpu
+    type: int
+    defaultValue: 8
+  - name: worker_memory
+    type: int
+    defaultValue: 32
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      preprocess
+      --input_dir {{pipeline.parameters.raw_data_root}}
+      --base_dir {{pipeline.parameters.pfs_base_dir}}
+      --run_id {{pipeline.parameters.run_id}}
+      --target_fps {{pipeline.parameters.target_fps}}
+      --action_skip {{pipeline.parameters.action_skip}}
+    advancedSettings:
+      SubmitterBackoffLimit: '{{pipeline.parameters.submitter_backoff_limit}}'
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: &common_envs
+        - name: LOG_COLLECTION
+          value: 'true'
+        - name: <运行 ID 变量>
+          value: '{{pipeline.parameters.run_id}}'
+        - name: <代码根目录变量>
+          value: '{{pipeline.parameters.code_root}}'
+        - name: <工作区变量>
+          value: '{{pipeline.parameters.pfs_base_dir}}/workspace-{{pipeline.parameters.run_id}}'
+        - name: <原始数据根目录变量>
+          value: '{{pipeline.parameters.raw_data_root}}'
+        - name: <S3+S4 的 GPU 数变量>
+          value: '{{pipeline.parameters.num_gpus_mask_inpaint}}'
+        - name: <S5 的 GPU 数变量>
+          value: '{{pipeline.parameters.num_gpus_retarget}}'
+        - name: <S7 的 GPU 数变量>
+          value: '{{pipeline.parameters.num_gpus_demo}}'
+        command: ''
+        args: ''
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+    datasources: &common_datasources
+    - type: pfs
+      name: '{{pipeline.parameters.pfs_id}}'
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+    labels: &common_labels
+      aijob.cce.baidubce.com/create-from-aihcp: 'true'
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---- step2: S3(<步骤 A>) + S4(<步骤 B>) —— GPU 分割+补全（与 step1 并行）----
+- name: mask-inpaint-template
+  type: CustomTask
+  inputs:
+  - name: worker_replicas
+    type: int
+    hint: GPU worker 数，= 同时并发处理的 episode 数
+    defaultValue: 4
+  - name: worker_cpu
+    type: int
+    defaultValue: 10
+  - name: worker_memory
+    type: int
+    defaultValue: 40
+  - name: worker_gpu
+    type: int
+    defaultValue: 1
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      mask-inpaint
+      --input_dir {{pipeline.parameters.raw_data_root}}
+      --base_dir {{pipeline.parameters.pfs_base_dir}}
+      --run_id {{pipeline.parameters.run_id}}
+    advancedSettings:
+      SubmitterBackoffLimit: '{{pipeline.parameters.submitter_backoff_limit}}'
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: 64
+        - name: '{{pipeline.parameters.gpu_card_resource}}'
+          quantity: '{{inputs.parameters.worker_gpu}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+    datasources: *common_datasources
+    labels: *common_labels
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---- step3: S5(<步骤 C>) —— GPU，汇聚 step1+step2 ----
+- name: retarget-template
+  type: CustomTask
+  inputs:
+  - name: worker_replicas
+    type: int
+    hint: GPU worker 数，= 同时并发处理的 episode 数
+    defaultValue: 4
+  - name: worker_cpu
+    type: int
+    defaultValue: 10
+  - name: worker_memory
+    type: int
+    defaultValue: 40
+  - name: worker_gpu
+    type: int
+    defaultValue: 1
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      retarget
+      --input_dir {{pipeline.parameters.raw_data_root}}
+      --base_dir {{pipeline.parameters.pfs_base_dir}}
+      --run_id {{pipeline.parameters.run_id}}
+    advancedSettings:
+      SubmitterBackoffLimit: '{{pipeline.parameters.submitter_backoff_limit}}'
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: '{{pipeline.parameters.gpu_card_resource}}'
+          quantity: '{{inputs.parameters.worker_gpu}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+    datasources: *common_datasources
+    labels: *common_labels
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---- step4: S6(<步骤 E> 写出) + S8(validate) —— CPU ----
+- name: merge-template
+  type: CustomTask
+  inputs:
+  - name: worker_replicas
+    type: int
+    defaultValue: 1
+  - name: worker_cpu
+    type: int
+    defaultValue: 16
+  - name: worker_memory
+    type: int
+    defaultValue: 64
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      merge
+      --base_dir {{pipeline.parameters.pfs_base_dir}}
+      --run_id {{pipeline.parameters.run_id}}
+    advancedSettings:
+      SubmitterBackoffLimit: '{{pipeline.parameters.submitter_backoff_limit}}'
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+    datasources: *common_datasources
+    labels: *common_labels
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---- step5: S7(<步骤 D>) —— GPU，与 step4 并行 ----
+- name: demo-template
+  type: CustomTask
+  inputs:
+  - name: worker_replicas
+    type: int
+    hint: GPU worker 数，= 同时并发处理的 episode 数
+    defaultValue: 4
+  - name: worker_cpu
+    type: int
+    defaultValue: 10
+  - name: worker_memory
+    type: int
+    defaultValue: 40
+  - name: worker_gpu
+    type: int
+    defaultValue: 1
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      demo
+      --input_dir {{pipeline.parameters.raw_data_root}}
+      --base_dir {{pipeline.parameters.pfs_base_dir}}
+      --run_id {{pipeline.parameters.run_id}}
+    advancedSettings:
+      SubmitterBackoffLimit: '{{pipeline.parameters.submitter_backoff_limit}}'
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: '{{pipeline.parameters.gpu_card_resource}}'
+          quantity: '{{inputs.parameters.worker_gpu}}'
+        envs: *common_envs
+        command: ''
+        args: ''
+    datasources: *common_datasources
+    labels: *common_labels
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+# step1 和 step2 同时启动（无依赖），并行运行（菱形起点）
+- name: step1-preprocess
+  taskTemplateName: preprocess-template
+  inputs:
+  - name: worker_replicas
+    value: 4
+  - name: worker_cpu
+    value: 8
+  - name: worker_memory
+    value: 32
+
+# step2 与 step1 并行：直接读原始数据，不依赖 step1
+- name: step2-mask-inpaint
+  taskTemplateName: mask-inpaint-template
+  inputs:
+  - name: worker_replicas
+    value: 4
+  - name: worker_cpu
+    value: 10
+  - name: worker_memory
+    value: 40
+  - name: worker_gpu
+    value: 1
+
+# step3 汇聚：同时依赖 step1（S2 state）和 step2（S4 bg.mp4）
+- name: step3-retarget
+  taskTemplateName: retarget-template
+  inputs:
+  - name: worker_replicas
+    value: 4
+  - name: worker_cpu
+    value: 10
+  - name: worker_memory
+    value: 40
+  - name: worker_gpu
+    value: 1
+  dependencies:
+  - step1-preprocess
+  - step2-mask-inpaint
+
+# step4 和 step5 均依赖 step3，并行运行（菱形末端）
+- name: step4-merge
+  taskTemplateName: merge-template
+  inputs:
+  - name: worker_replicas
+    value: 1
+  - name: worker_cpu
+    value: 16
+  - name: worker_memory
+    value: 64
+  dependencies:
+  - step3-retarget
+
+- name: step5-demo
+  taskTemplateName: demo-template
+  inputs:
+  - name: worker_replicas
+    value: 4
+  - name: worker_cpu
+    value: 10
+  - name: worker_memory
+    value: 40
+  - name: worker_gpu
+    value: 1
+  dependencies:
+  - step3-retarget
