@@ -1,0 +1,636 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址（含 tag）
+  defaultValue: ccr-registry.baidubce.com/aihc/aihc-daft-gpu:0.5.2.2-cu121-py3.11-ubuntu22.04
+- name: queue_id  # [必填]
+  type: string
+  hint: AIHC 队列 ID
+  defaultValue: <YOUR_QUEUE_ID>
+- name: priority
+  type: string
+  hint: 任务优先级
+  defaultValue: high
+- name: pfs_id  # [必填]
+  type: string
+  hint: PFS 存储 ID
+  defaultValue: <YOUR_PFS_ID>
+- name: pfs_source_path
+  type: string
+  hint: PFS sourcePath
+  defaultValue: /
+- name: pfs_mount_path
+  type: string
+  hint: PFS 挂载点
+  defaultValue: /mnt/pfs
+- name: bos_source_path
+  type: string
+  hint: BOS sourcePath（统一）
+  defaultValue: aihc-rdw-bj/aihc-daft
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点（统一）
+  defaultValue: /opt/aihc
+- name: tmp_dir  # [必填]
+  type: string
+  hint: 中间数据目录（6 个 step 共用）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/tmp_data/p2
+- name: input_file  # [必填]
+  type: string
+  hint: 输入文件绝对路径
+  defaultValue: /opt/aihc/data/embodied_pipelines/input_data/p2/manifest_real.json
+- name: output_dir  # [必填]
+  type: string
+  hint: LeRobot v3.0 数据集输出目录（最终产物）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/output_data/p2/lerobot
+- name: task
+  type: string
+  hint: 任务描述文本
+  defaultValue: "pick and place the object"
+- name: no_split
+  type: string
+  hint: 是否跳过场景切分 (true/false)
+  defaultValue: "false"
+- name: use_videos
+  type: string
+  hint: 导出时是否包含视频 (true/false)
+  defaultValue: "false"
+- name: vcodec
+  type: string
+  hint: 视频编码器（h264/auto/libsvtav1）
+  defaultValue: h264
+- name: encoder_threads
+  type: string
+  hint: 每个编码器实例的线程数（空=不限制）
+  defaultValue: ""
+- name: model_dir
+  type: string
+  hint: 模型根目录（BOS 挂载点下的子路径）
+  defaultValue: /opt/aihc/model
+- name: head_cpu
+  type: int
+  hint: Head 节点 CPU 数
+  defaultValue: 4
+- name: head_memory
+  type: int
+  hint: Head 节点内存 (GB)
+  defaultValue: 16
+- name: shared_memory
+  type: int
+  hint: sharedMemory 大小 (GB)
+  defaultValue: 30
+- name: worker_replicas
+  type: int
+  hint: Worker 副本数
+  defaultValue: 1
+- name: worker_cpu
+  type: int
+  hint: Worker 节点 CPU 数
+  defaultValue: 8
+- name: worker_memory
+  type: int
+  hint: Worker 节点内存 (GB)
+  defaultValue: 40
+- name: worker_gpu
+  type: int
+  hint: Worker 节点 GPU 数（仅 S2 手部重建使用）
+  defaultValue: 1
+
+taskTemplates:
+# ---------- S1: 按场景切分 ----------
+- name: p2-1-split-scene
+  type: CustomTask
+  inputs:
+  - name: dummy_placeholder
+    type: string
+    defaultValue: ""
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p2_1_split_scene.py
+      --input {{pipeline.parameters.input_file}}
+      --output {{pipeline.parameters.tmp_dir}}/s1_clips.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --task "{{pipeline.parameters.task}}"
+      $([ "{{pipeline.parameters.no_split}}" = "true" ] && echo "--no-split" || echo "")
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        # [可选] 如需 GPU 取消以下两行注释，并修改卡型名称和数量
+        # - name: baidu.com/<YOUR_GPU_SPEC>  # 按实际卡型修改
+        #   quantity: '{{pipeline.parameters.worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S2: 3D 手部重建（GPU） ----------
+- name: p2-2-hand-recon
+  type: CustomTask
+  inputs:
+  - name: concurrency
+    type: int
+    defaultValue: 1
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p2_2_hand_recon.py
+      --input {{pipeline.parameters.tmp_dir}}/s1_clips.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s2_recon.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-dir {{pipeline.parameters.model_dir}}
+      --concurrency {{inputs.parameters.concurrency}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_SPEC>  # 按实际卡型修改
+          quantity: '{{pipeline.parameters.worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S3: 动作解算 ----------
+- name: p2-3-hand-action
+  type: CustomTask
+  inputs:
+  - name: coordinate_frame
+    type: string
+    defaultValue: camera
+  - name: rotation_format
+    type: string
+    defaultValue: axis_angle
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p2_3_hand_action.py
+      --input {{pipeline.parameters.tmp_dir}}/s2_recon.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s3_action.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --coordinate-frame {{inputs.parameters.coordinate_frame}}
+      --rotation-format {{inputs.parameters.rotation_format}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        # [可选] 如需 GPU 取消以下两行注释，并修改卡型名称和数量
+        # - name: baidu.com/<YOUR_GPU_SPEC>  # 按实际卡型修改
+        #   quantity: '{{pipeline.parameters.worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S4: 轨迹平滑 ----------
+- name: p2-4-traj-smooth
+  type: CustomTask
+  inputs:
+  - name: method
+    type: string
+    defaultValue: savgol
+  - name: window
+    type: string
+    defaultValue: "5"
+  - name: polyorder
+    type: string
+    defaultValue: "2"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p2_4_traj_smooth.py
+      --input {{pipeline.parameters.tmp_dir}}/s3_action.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s4_smooth.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --method {{inputs.parameters.method}}
+      --window {{inputs.parameters.window}}
+      --polyorder {{inputs.parameters.polyorder}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        # [可选] 如需 GPU 取消以下两行注释，并修改卡型名称和数量
+        # - name: baidu.com/<YOUR_GPU_SPEC>  # 按实际卡型修改
+        #   quantity: '{{pipeline.parameters.worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S5: 原子动作切分 ----------
+- name: p2-5-atomic-segment
+  type: CustomTask
+  inputs:
+  - name: min_segment_len
+    type: string
+    defaultValue: "3"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p2_5_atomic_segment.py
+      --input {{pipeline.parameters.tmp_dir}}/s4_smooth.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s5_segments.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --min-segment-len {{inputs.parameters.min_segment_len}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        # [可选] 如需 GPU 取消以下两行注释，并修改卡型名称和数量
+        # - name: baidu.com/<YOUR_GPU_SPEC>  # 按实际卡型修改
+        #   quantity: '{{pipeline.parameters.worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S6: 导出 LeRobot ----------
+- name: p2-6-export-lerobot
+  type: CustomTask
+  inputs:
+  - name: repo_id
+    type: string
+    defaultValue: human_demo_v3
+  - name: fps
+    type: string
+    defaultValue: "30"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      mkdir -p {{pipeline.parameters.output_dir}} &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p2_6_export_lerobot.py
+      --input {{pipeline.parameters.tmp_dir}}/s5_segments.jsonl
+      --out {{pipeline.parameters.output_dir}}
+      --output {{pipeline.parameters.tmp_dir}}/s6_export.jsonl
+      --repo-id {{inputs.parameters.repo_id}}
+      --fps {{inputs.parameters.fps}}
+      $([ "{{pipeline.parameters.use_videos}}" = "true" ] && echo "--use-videos" || echo "")
+      --vcodec {{pipeline.parameters.vcodec}}
+      $([ -n "{{pipeline.parameters.encoder_threads}}" ] && echo "--encoder-threads {{pipeline.parameters.encoder_threads}}" || echo "")
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        # [可选] 如需 GPU 取消以下两行注释，并修改卡型名称和数量
+        # - name: baidu.com/<YOUR_GPU_SPEC>  # 按实际卡型修改
+        #   quantity: '{{pipeline.parameters.worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+- name: step1-split-scene
+  taskTemplateName: p2-1-split-scene
+  inputs:
+  - name: dummy_placeholder
+    value: ''
+
+- name: step2-hand-recon
+  taskTemplateName: p2-2-hand-recon
+  dependencies:
+  - step1-split-scene
+  inputs:
+  - name: concurrency
+    value: 1
+
+- name: step3-hand-action
+  taskTemplateName: p2-3-hand-action
+  dependencies:
+  - step2-hand-recon
+  inputs:
+  - name: coordinate_frame
+    value: 'camera'
+  - name: rotation_format
+    value: 'axis_angle'
+
+- name: step4-traj-smooth
+  taskTemplateName: p2-4-traj-smooth
+  dependencies:
+  - step3-hand-action
+  inputs:
+  - name: method
+    value: 'savgol'
+  - name: window
+    value: '5'
+  - name: polyorder
+    value: '2'
+
+- name: step5-atomic-segment
+  taskTemplateName: p2-5-atomic-segment
+  dependencies:
+  - step4-traj-smooth
+  inputs:
+  - name: min_segment_len
+    value: '3'
+
+- name: step6-export-lerobot
+  taskTemplateName: p2-6-export-lerobot
+  dependencies:
+  - step5-atomic-segment
+  inputs:
+  - name: repo_id
+    value: 'human_demo_v3'
+  - name: fps
+    value: '30'

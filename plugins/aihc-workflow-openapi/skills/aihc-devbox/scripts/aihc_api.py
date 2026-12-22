@@ -33,6 +33,12 @@ import urllib.request
 
 HOSTS = {r: f"aihc.{r}.baidubce.com" for r in ("bj", "bd", "gz", "su", "yq", "cd", "hkg", "fwh")}
 ID32 = re.compile(r"\b([0-9a-f]{4})[0-9a-f]{28}\b")
+# 分布式训练任务接口要求 X-API-Version: v2，缺少时网关返回 HTML 404（路由未命中）。
+TRAINING_JOB_ACTIONS = frozenset({
+    "CreateJob", "DescribeJobs", "DescribeJob", "DeleteJob", "ModifyJob", "StopJob", "BatchStopJobs",
+    "DescribeJobEvents", "DescribeJobLogs", "DescribePodEvents", "DescribeJobMetrics", "DescribeJobNodes",
+    "DescribeJobWebterminal",
+})
 ENV_KEY_PAIRS = (
     ("BCE_AK", "BCE_SK"),
     ("AIHC_AK", "AIHC_SK"),
@@ -161,7 +167,7 @@ def call(action: str, *, region: str = "bj", method: str = "GET", params: dict |
         (HTTP 状态码, 响应对象)
     """
     hdr = {"version": "v2"}
-    if action.endswith("Job") or action.endswith("Jobs"):
+    if action in TRAINING_JOB_ACTIONS:
         hdr["x-api-version"] = "v2"
     return bce(method, HOSTS[region], "/", {"action": action, **(params or {})}, body, hdr, timeout)
 
@@ -268,6 +274,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--param", action="append", default=[])
     c.add_argument("--body")
     c.add_argument("--region", default="bj")
+    c.add_argument("--confirm", action="store_true",
+                   help="非 Describe* 的写操作必须带：先不带本参数预览，用户确认后再加")
     lp = sub.add_parser("list")
     lp.add_argument("action")
     lp.add_argument("--key", required=True)
@@ -281,18 +289,51 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("path")
     rp.add_argument("--param", action="append", default=[])
     rp.add_argument("--body")
+    rp.add_argument("--confirm", action="store_true", help="GET/HEAD 以外的请求必须带：先预览，用户确认后再加")
     return ap
+
+
+def is_read_only(action: str) -> bool:
+    """判断 Action 是否为只读查询。
+
+    Args:
+        action: OpenAPI Action 名称
+
+    Returns:
+        以 Describe 开头时为 True
+    """
+    return action.startswith("Describe")
+
+
+def preview(target: str, method: str, params: dict, body: object) -> int:
+    """打印写操作预览并返回退出码 2，不发请求。
+
+    Args:
+        target: Action 名或请求路径
+        method: HTTP 方法
+        params: 查询参数
+        body: 请求体
+
+    Returns:
+        退出码 2
+    """
+    print(redact(json.dumps({"preview": True, "target": target, "method": method, "params": params, "body": body,
+                             "note": "write operation not sent; re-run with --confirm after user confirmation"},
+                            ensure_ascii=False)))
+    return 2
 
 
 def main() -> int:
     """命令行主入口。
 
     Returns:
-        退出码（0 成功，1 失败）
+        退出码（0 成功，1 失败，2 写操作仅预览）
     """
     args = build_parser().parse_args()
     if args.cmd == "rest":
         body = json.loads(args.body) if args.body else None
+        if args.method.upper() not in ("GET", "HEAD") and not args.confirm:
+            return preview(f"{args.host}{args.path}", args.method.upper(), _kv(args.param), body)
         code, obj = bce(args.method, args.host, args.path, _kv(args.param), body)
         print(redact(json.dumps({"http": code, "body": obj}, ensure_ascii=False)))
         return 0 if code < 300 else 1
@@ -304,6 +345,8 @@ def main() -> int:
                     body = json.load(f)
             else:
                 body = json.loads(args.body)
+        if not is_read_only(args.action) and not args.confirm:
+            return preview(args.action, args.method.upper(), _kv(args.param), body)
         code, obj = call(args.action, region=args.region, method=args.method, params=_kv(args.param), body=body)
         err = biz_error(code, obj)
         print(redact(json.dumps({"http": code, "error": err, "body": obj}, ensure_ascii=False)))

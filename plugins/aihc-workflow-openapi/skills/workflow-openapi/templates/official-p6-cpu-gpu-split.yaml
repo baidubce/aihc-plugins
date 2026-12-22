@@ -1,0 +1,530 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# 官方模板：P6 视频策展（CPU/GPU 双队列 + Lance 宽表 + 末端分叉精简示例）
+# 使用前请将所有 <YOUR_*> 占位符替换为用户确认后的真实值；GPU 资源名按目标队列的接口规格标识填写。
+# 副作用：spec 中含 autoCreatePVC: true，运行时会自动创建 PVC，清理运行记录后是否残留未验证。
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址（含 tag）
+  defaultValue: <YOUR_IMAGE_URL>
+- name: cpu_queue_id
+  type: string
+  hint: CPU 队列 ID（纯 CPU 步骤使用）
+  defaultValue: <YOUR_CPU_QUEUE_ID>
+- name: gpu_queue_id
+  type: string
+  hint: GPU 队列 ID（GPU 推理与标注步骤使用）
+  defaultValue: <YOUR_GPU_QUEUE_ID>
+- name: priority
+  type: string
+  defaultValue: high
+- name: pfs_id
+  type: string
+  hint: PFS 实例 ID
+  defaultValue: <YOUR_PFS_ID>
+- name: pfs_source_path
+  type: string
+  defaultValue: /
+- name: pfs_mount_path
+  type: string
+  defaultValue: /mnt/pfs
+- name: bos_source_path
+  type: string
+  hint: BOS 代码与模型目录
+  defaultValue: <YOUR_BOS_SOURCE_PATH>
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点
+  defaultValue: /opt/aihc
+- name: input
+  type: string
+  hint: 源视频 manifest.jsonl 路径
+  defaultValue: /mnt/pfs/<YOUR_PATH>/input_data/p6/manifest.jsonl
+- name: lance_uri
+  type: string
+  hint: Lance 宽表 URI（各步骤共用）
+  defaultValue: bos://<YOUR_BUCKET>/<YOUR_PATH>/episodes.lance
+- name: tmp_dir
+  type: string
+  hint: 中间数据目录
+  defaultValue: /mnt/pfs/<YOUR_PATH>/tmp_data/p6
+- name: output_dir
+  type: string
+  hint: 最终产物输出目录
+  defaultValue: /mnt/pfs/<YOUR_PATH>/output_data/p6
+- name: bos_env_file
+  type: string
+  hint: 运行时 BOS 凭据文件路径（勿将密钥硬编码进 YAML）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/env/bos_env
+- name: s00_source
+  type: string
+  defaultValue: manifest
+- name: s00_force
+  type: string
+  hint: 传 "--force" 覆盖 Lance 表，留空则增量 append
+  defaultValue: "--force"
+- name: embed_model_name
+  type: string
+  defaultValue: /opt/aihc/model/embed_model
+- name: caption_model_name
+  type: string
+  defaultValue: /opt/aihc/model/Qwen2.5-VL-7B-Instruct
+- name: s03_num_gpus
+  type: string
+  hint: 算子级 GPU 占用（支持分数卡如 0.5 或整卡 1.0）
+  defaultValue: "1.0"
+- name: s03_worker_replicas
+  type: int
+  defaultValue: 2
+- name: s03_worker_gpu
+  type: int
+  defaultValue: 1
+- name: s09_num_gpus
+  type: string
+  defaultValue: "2.0"
+- name: s09_worker_replicas
+  type: int
+  defaultValue: 1
+- name: s09_worker_gpu
+  type: int
+  hint: 多卡张量并行时每 Worker 申请的卡数
+  defaultValue: 2
+- name: head_cpu
+  type: int
+  defaultValue: 6
+- name: head_memory
+  type: int
+  defaultValue: 12
+- name: shared_memory
+  type: int
+  defaultValue: 30
+
+taskTemplates:
+# ---------- CPU 队列示例：入库 Lance ----------
+- name: p6-00-ingest-to-lance
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_00_ingest_to_lance.py
+      --manifest {{pipeline.parameters.input}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --source {{pipeline.parameters.s00_source}}
+      --num-cpus 1.0
+      {{pipeline.parameters.s00_force}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 2
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---------- GPU 队列示例（单卡/分数卡推理）：视频嵌入 ----------
+- name: p6-03-embed-video
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_03_embed_video.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-name {{pipeline.parameters.embed_model_name}}
+      --num-cpus 2.0
+      --num-gpus {{pipeline.parameters.s03_num_gpus}}
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.embed_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s03_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_RESOURCE>
+          quantity: '{{pipeline.parameters.s03_worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.embed_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---------- GPU 队列示例（多卡张量并行）：Caption ----------
+- name: p6-09-caption
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_09_caption.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-name {{pipeline.parameters.caption_model_name}}
+      --num-cpus 2.0
+      --num-gpus {{pipeline.parameters.s09_num_gpus}}
+      --concurrency 1
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: CUDA_VISIBLE_DEVICES
+          value: "0,1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s09_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 128
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_RESOURCE>
+          quantity: '{{pipeline.parameters.s09_worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: CUDA_VISIBLE_DEVICES
+          value: "0,1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---------- CPU 队列示例（Worker.replicas: 0 仅 Head）：分片 ----------
+- name: p6-10-shard
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_10_shard.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --output-dir {{pipeline.parameters.output_dir}}/shards
+      --num-cpus 2.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 0
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---------- CPU 队列示例（末端并行导出）：LeRobot v3.0 ----------
+- name: p6-11-export-lerobot-v30
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_11_export_lerobot_v30.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --out {{pipeline.parameters.output_dir}}/lerobot_v3
+      --num-cpus 1.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 2
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ---------- DAG：CPU/GPU 混合串行 + 末端分叉 ----------
+tasks:
+- name: step00-ingest-to-lance
+  taskTemplateName: p6-00-ingest-to-lance
+
+- name: step03-embed-video
+  taskTemplateName: p6-03-embed-video
+  dependencies:
+  - step00-ingest-to-lance
+
+- name: step09-caption
+  taskTemplateName: p6-09-caption
+  dependencies:
+  - step03-embed-video
+
+- name: step10-shard
+  taskTemplateName: p6-10-shard
+  dependencies:
+  - step09-caption
+
+- name: step11-export-lerobot
+  taskTemplateName: p6-11-export-lerobot-v30
+  dependencies:
+  - step09-caption

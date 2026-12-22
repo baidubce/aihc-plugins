@@ -15,8 +15,8 @@
 version: v1
 kind: PipelineTemplate
 
-# H2R (Human-to-Robot) 数据合成 Pipeline
-# 将 <原始数据> 自动合成为 <目标数据>（<数据格式>）
+# H2R (Human-to-Robot) 数据合成 Pipeline 菱形 DAG 示例
+# 将原始演示数据自动合成为目标机器人数据集（多 episode LeRobot/Zarr 格式）
 #
 # DAG 结构（菱形）：
 #   step1-preprocess (CPU)   step2-mask-inpaint (GPU)
@@ -28,7 +28,7 @@ kind: PipelineTemplate
 inputs:
 - name: image
   type: string
-  hint: 镜像地址（本模板示例调用 <代码入口>，需使用包含该入口的镜像；若镜像只有单步入口，需在 command 中用 @ray.remote 子进程包装）
+  hint: 镜像地址（本示例以分布式启动脚本 pipeline_entry.py 示意，实际提交前替换为镜像内真实入口；若镜像只有单步入口，需在 command 中用 @ray.remote 子进程包装）
   defaultValue: <YOUR_IMAGE_URL>
 
 - name: priority
@@ -42,13 +42,13 @@ inputs:
 
 - name: gpu_queue_id
   type: string
-  hint: GPU 步骤队列 ID（S3 <步骤 A> / S4 <步骤 B> / S5 <步骤 C> / S7 <步骤 D>，填同一全托管资源池下的 GPU 队列）
+  hint: GPU 步骤队列 ID（S3 分割 / S4 补全 / S5 重定向 / S7 可视化演示，填同一全托管资源池下的 GPU 队列）
   defaultValue: <YOUR_GPU_QUEUE_ID>
 
 - name: gpu_card_resource
   type: string
   hint: K8s GPU 资源名，用接口规格标识
-  defaultValue: baidu.com/rtx_rpbzzz6_96g_cgpu
+  defaultValue: baidu.com/<YOUR_GPU_SPEC>
 
 - name: pfs_id
   type: string
@@ -72,13 +72,13 @@ inputs:
 
 - name: raw_data_root
   type: string
-  hint: 输入数据根目录（<数据格式>，每个子目录一个 episode）；使用镜像自带样例数据时填镜像内的样例数据目录
+  hint: 输入数据根目录（每个子目录一个 episode）；使用镜像自带样例数据时填镜像内的样例数据目录
   defaultValue: <样例数据目录>
 
 - name: run_id
   type: string
   hint: 本次跑批唯一标识，每次必须不同；用于隔离 workspace 和产物
-  defaultValue: 20261203-run1
+  defaultValue: <YYYYMMDD>-run1
 
 - name: code_root
   type: string
@@ -100,7 +100,7 @@ inputs:
 
 - name: num_gpus_retarget
   type: string
-  hint: S5 每个 task 占用 GPU 数（<步骤 C> 约 4GB，0.25 即可）
+  hint: S5 每个 task 占用 GPU 数（重定向步骤显存约 4GB，0.25 即可）
   defaultValue: "0.25"
 
 - name: num_gpus_demo
@@ -145,7 +145,7 @@ taskTemplates:
     priority: '{{pipeline.parameters.priority}}'
     jobType: RayJob
     command: >-
-      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      cd {{pipeline.parameters.code_root}} && python3 pipeline_entry.py
       preprocess
       --input_dir {{pipeline.parameters.raw_data_root}}
       --base_dir {{pipeline.parameters.pfs_base_dir}}
@@ -169,19 +169,19 @@ taskTemplates:
         envs: &common_envs
         - name: LOG_COLLECTION
           value: 'true'
-        - name: <运行 ID 变量>
+        - name: PIPELINE_RUN_ID
           value: '{{pipeline.parameters.run_id}}'
-        - name: <代码根目录变量>
+        - name: PIPELINE_CODE_ROOT
           value: '{{pipeline.parameters.code_root}}'
-        - name: <工作区变量>
+        - name: PIPELINE_WORKSPACE
           value: '{{pipeline.parameters.pfs_base_dir}}/workspace-{{pipeline.parameters.run_id}}'
-        - name: <原始数据根目录变量>
+        - name: PIPELINE_RAW_DATA_ROOT
           value: '{{pipeline.parameters.raw_data_root}}'
-        - name: <S3+S4 的 GPU 数变量>
+        - name: PIPELINE_NUM_GPUS_MASK_INPAINT
           value: '{{pipeline.parameters.num_gpus_mask_inpaint}}'
-        - name: <S5 的 GPU 数变量>
+        - name: PIPELINE_NUM_GPUS_RETARGET
           value: '{{pipeline.parameters.num_gpus_retarget}}'
-        - name: <S7 的 GPU 数变量>
+        - name: PIPELINE_NUM_GPUS_DEMO
           value: '{{pipeline.parameters.num_gpus_demo}}'
         command: ''
         args: ''
@@ -210,7 +210,7 @@ taskTemplates:
     autoCreatePVC: true
     hostNetwork: false
 
-# ---- step2: S3(<步骤 A>) + S4(<步骤 B>) —— GPU 分割+补全（与 step1 并行）----
+# ---- step2: S3(分割) + S4(补全) —— GPU 分割+补全（与 step1 并行）----
 - name: mask-inpaint-template
   type: CustomTask
   inputs:
@@ -232,7 +232,7 @@ taskTemplates:
     priority: '{{pipeline.parameters.priority}}'
     jobType: RayJob
     command: >-
-      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      cd {{pipeline.parameters.code_root}} && python3 pipeline_entry.py
       mask-inpaint
       --input_dir {{pipeline.parameters.raw_data_root}}
       --base_dir {{pipeline.parameters.pfs_base_dir}}
@@ -275,7 +275,7 @@ taskTemplates:
     autoCreatePVC: true
     hostNetwork: false
 
-# ---- step3: S5(<步骤 C>) —— GPU，汇聚 step1+step2 ----
+# ---- step3: S5(重定向) —— GPU，汇聚 step1+step2 ----
 - name: retarget-template
   type: CustomTask
   inputs:
@@ -297,7 +297,7 @@ taskTemplates:
     priority: '{{pipeline.parameters.priority}}'
     jobType: RayJob
     command: >-
-      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      cd {{pipeline.parameters.code_root}} && python3 pipeline_entry.py
       retarget
       --input_dir {{pipeline.parameters.raw_data_root}}
       --base_dir {{pipeline.parameters.pfs_base_dir}}
@@ -340,7 +340,7 @@ taskTemplates:
     autoCreatePVC: true
     hostNetwork: false
 
-# ---- step4: S6(<步骤 E> 写出) + S8(validate) —— CPU ----
+# ---- step4: S6(数据集合并写出) + S8(validate) —— CPU ----
 - name: merge-template
   type: CustomTask
   inputs:
@@ -358,7 +358,7 @@ taskTemplates:
     priority: '{{pipeline.parameters.priority}}'
     jobType: RayJob
     command: >-
-      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      cd {{pipeline.parameters.code_root}} && python3 pipeline_entry.py
       merge
       --base_dir {{pipeline.parameters.pfs_base_dir}}
       --run_id {{pipeline.parameters.run_id}}
@@ -398,7 +398,7 @@ taskTemplates:
     autoCreatePVC: true
     hostNetwork: false
 
-# ---- step5: S7(<步骤 D>) —— GPU，与 step4 并行 ----
+# ---- step5: S7(可视化演示) —— GPU，与 step4 并行 ----
 - name: demo-template
   type: CustomTask
   inputs:
@@ -420,7 +420,7 @@ taskTemplates:
     priority: '{{pipeline.parameters.priority}}'
     jobType: RayJob
     command: >-
-      cd {{pipeline.parameters.code_root}} && python3 <代码入口>
+      cd {{pipeline.parameters.code_root}} && python3 pipeline_entry.py
       demo
       --input_dir {{pipeline.parameters.raw_data_root}}
       --base_dir {{pipeline.parameters.pfs_base_dir}}

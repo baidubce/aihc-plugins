@@ -1,0 +1,402 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址
+  defaultValue: <YOUR_IMAGE>
+- name: cpu_queue_id
+  type: string
+  hint: CPU 队列 ID（S1/S3 使用）
+  defaultValue: <YOUR_CPU_QUEUE_ID>
+- name: gpu_queue_id
+  type: string
+  hint: GPU 队列 ID（S2 使用）
+  defaultValue: <YOUR_GPU_QUEUE_ID>
+- name: priority
+  type: string
+  defaultValue: high
+- name: bos_source_path
+  type: string
+  hint: BOS sourcePath（代码/模型）
+  defaultValue: aihc-rdw-bj/aihc-daft
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点（代码/模型）
+  defaultValue: /opt/aihc
+- name: bos_data_source_path
+  type: string
+  hint: BOS 数据存储 sourcePath
+  defaultValue: <YOUR_BUCKET>/
+- name: bos_data_mount_path
+  type: string
+  hint: BOS 数据挂载点
+  defaultValue: /mnt/bos
+- name: input
+  type: string
+  hint: 源视频 manifest.json 路径
+  defaultValue: /mnt/bos/<YOUR_DATA_PATH>/manifest.json
+- name: tmp_dir
+  type: string
+  hint: 中间数据目录
+  defaultValue: /mnt/bos/<YOUR_TMP_PATH>
+- name: output_dir
+  type: string
+  hint: 最终产物输出目录
+  defaultValue: /mnt/bos/<YOUR_OUTPUT_PATH>
+# S1 Split Scene 参数
+- name: threshold
+  type: string
+  hint: 场景检测阈值
+  defaultValue: "25.0"
+- name: min_scene_len
+  type: string
+  hint: 最小场景帧数
+  defaultValue: "120"
+- name: s1_num_cpus
+  type: string
+  defaultValue: "4.0"
+- name: s1_batch_size
+  type: string
+  defaultValue: "1"
+- name: s1_worker_replicas
+  type: int
+  defaultValue: 4
+- name: s1_worker_cpu
+  type: int
+  defaultValue: 16
+- name: s1_worker_memory
+  type: int
+  defaultValue: 64
+# S2 Caption 参数
+- name: model_path
+  type: string
+  hint: 模型路径
+  defaultValue: /opt/aihc/model/Qwen
+- name: model_name
+  type: string
+  defaultValue: Qwen2.5-VL-32B-Instruct-AWQ
+- name: caption_col
+  type: string
+  defaultValue: caption_32b_awq
+- name: tensor_parallel_size
+  type: string
+  defaultValue: "2"
+- name: gpu_memory_utilization
+  type: string
+  defaultValue: "0.85"
+- name: max_model_len
+  type: string
+  defaultValue: "16384"
+- name: max_pixels
+  type: string
+  defaultValue: "200000"
+- name: fps
+  type: string
+  defaultValue: "1.0"
+- name: max_tokens
+  type: string
+  defaultValue: "512"
+- name: s2_num_cpus
+  type: string
+  defaultValue: "2.0"
+- name: s2_num_gpus
+  type: string
+  defaultValue: "0"
+- name: s2_concurrency
+  type: string
+  defaultValue: "1"
+- name: s2_batch_size
+  type: string
+  defaultValue: "1"
+- name: s2_worker_replicas
+  type: int
+  defaultValue: 1
+- name: s2_worker_cpu
+  type: int
+  defaultValue: 16
+- name: s2_worker_memory
+  type: int
+  defaultValue: 128
+- name: s2_worker_gpu
+  type: int
+  defaultValue: 2
+# S3 Ensemble 参数
+- name: s3_num_cpus
+  type: string
+  defaultValue: "1.0"
+- name: s3_worker_replicas
+  type: int
+  defaultValue: 1
+- name: s3_worker_cpu
+  type: int
+  defaultValue: 8
+- name: s3_worker_memory
+  type: int
+  defaultValue: 16
+# 通用资源
+- name: head_cpu
+  type: int
+  defaultValue: 6
+- name: head_memory
+  type: int
+  defaultValue: 12
+- name: shared_memory
+  type: int
+  defaultValue: 30
+
+taskTemplates:
+# ========== S1: Split Scene ==========
+- name: p8-1-split-scene
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p8_1_split_scene.py
+      --input {{pipeline.parameters.input}}
+      --output {{pipeline.parameters.tmp_dir}}/s1_clips.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --threshold {{pipeline.parameters.threshold}}
+      --min-scene-len {{pipeline.parameters.min_scene_len}}
+      --num-cpus {{pipeline.parameters.s1_num_cpus}}
+      --batch-size {{pipeline.parameters.s1_batch_size}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s1_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.s1_worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.s1_worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_data_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_data_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S2: Caption (GPU) ==========
+- name: p8-2-caption
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p8_2_caption.py
+      --input {{pipeline.parameters.tmp_dir}}/s1_clips.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s2_caption.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-path {{pipeline.parameters.model_path}}
+      --model-name {{pipeline.parameters.model_name}}
+      --caption-col {{pipeline.parameters.caption_col}}
+      --tensor-parallel-size {{pipeline.parameters.tensor_parallel_size}}
+      --gpu-memory-utilization {{pipeline.parameters.gpu_memory_utilization}}
+      --max-model-len {{pipeline.parameters.max_model_len}}
+      --enforce-eager
+      --max-pixels {{pipeline.parameters.max_pixels}}
+      --fps {{pipeline.parameters.fps}}
+      --max-tokens {{pipeline.parameters.max_tokens}}
+      --num-cpus {{pipeline.parameters.s2_num_cpus}}
+      --num-gpus {{pipeline.parameters.s2_num_gpus}}
+      --concurrency {{pipeline.parameters.s2_concurrency}}
+      --batch-size {{pipeline.parameters.s2_batch_size}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.model_path}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s2_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.s2_worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.s2_worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_SPEC>
+          quantity: '{{pipeline.parameters.s2_worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.model_path}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_data_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_data_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S3: Ensemble Writeout ==========
+- name: p8-3-ensemble-writeout
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{pipeline.parameters.bos_mount_path}}/workflow/p8_3_ensemble_writeout.py
+      --input {{pipeline.parameters.tmp_dir}}/s2_caption.jsonl
+      --output {{pipeline.parameters.output_dir}}/result.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --deliver-dir {{pipeline.parameters.output_dir}}/deliverable
+      --num-cpus {{pipeline.parameters.s3_num_cpus}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s3_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.s3_worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.s3_worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_data_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_data_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ========== DAG: 串行 3 步 ==========
+tasks:
+- name: step1-split-scene
+  taskTemplateName: p8-1-split-scene
+
+- name: step2-caption
+  taskTemplateName: p8-2-caption
+  dependencies:
+  - step1-split-scene
+
+- name: step3-ensemble-writeout
+  taskTemplateName: p8-3-ensemble-writeout
+  dependencies:
+  - step2-caption

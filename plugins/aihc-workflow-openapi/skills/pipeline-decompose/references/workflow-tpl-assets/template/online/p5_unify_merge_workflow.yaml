@@ -1,0 +1,554 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址（含 tag）
+  defaultValue: ccr-registry.baidubce.com/aihc/aihc-daft-gpu:0.5.2.2-cu121-py3.11-ubuntu22.04
+- name: queue_id
+  type: string
+  hint: AIHC 队列 ID
+  defaultValue: <YOUR_QUEUE_ID>
+- name: priority
+  type: string
+  hint: 任务优先级
+  defaultValue: high
+- name: pfs_id
+  type: string
+  hint: PFS 存储 ID
+  defaultValue: <YOUR_PFS_ID>
+- name: pfs_source_path
+  type: string
+  hint: PFS sourcePath
+  defaultValue: /
+- name: pfs_mount_path
+  type: string
+  hint: PFS 挂载点
+  defaultValue: /mnt/pfs
+- name: bos_source_path
+  type: string
+  hint: BOS sourcePath
+  defaultValue: aihc-rdw-bj/aihc-daft
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点
+  defaultValue: /opt/aihc
+- name: input_dir
+  type: string
+  hint: 含 .tar/.tar.gz 的目录
+  defaultValue: /opt/aihc/data/embodied_pipelines/input_data/p5/archive_real
+- name: output_dir
+  type: string
+  hint: 统一 v3.0 输出根目录
+  defaultValue: /mnt/pfs/<YOUR_PATH>/output_data/p5/unified
+- name: tmp_dir
+  type: string
+  hint: 中间数据目录
+  defaultValue: /mnt/pfs/<YOUR_PATH>/tmp_data/p5
+- name: num_splits
+  type: int
+  hint: RLDS 转换分片数
+  defaultValue: 3
+- name: align
+  type: string
+  hint: 是否做跨本体对齐 (true/false)
+  defaultValue: "true"
+- name: target_fps
+  type: string
+  hint: 对齐目标帧率（空=取各集 fps 最小值）
+  defaultValue: ""
+- name: target_robot_type
+  type: string
+  hint: 对齐后统一的 robot_type 标签
+  defaultValue: aligned_generic
+- name: normalize
+  type: string
+  hint: 动作/状态归一化方式（none/meanstd/minmax）
+  defaultValue: meanstd
+- name: vcodec
+  type: string
+  hint: 视频编码器（h264/auto/libsvtav1）
+  defaultValue: h264
+- name: encoder_threads
+  type: string
+  hint: 每个编码器实例的线程数（空=不限制）
+  defaultValue: ""
+- name: head_cpu
+  type: int
+  hint: Head 节点 CPU 数
+  defaultValue: 4
+- name: head_memory
+  type: int
+  hint: Head 节点内存 (GB)
+  defaultValue: 16
+- name: shared_memory
+  type: int
+  hint: sharedMemory 大小 (GB)
+  defaultValue: 30
+- name: worker_replicas
+  type: int
+  hint: Worker 副本数
+  defaultValue: 1
+- name: worker_cpu
+  type: int
+  hint: Worker 节点 CPU 数
+  defaultValue: 6
+- name: worker_memory
+  type: int
+  hint: Worker 节点内存 (GB)
+  defaultValue: 40
+
+taskTemplates:
+# ---------- S1: 递归解压 tar 归档 ----------
+- name: p5-1-extract
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p5_1_extract.py
+      --input {{pipeline.parameters.input_dir}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}/extracted
+      --output {{pipeline.parameters.tmp_dir}}/s1_dirs.jsonl
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S2: 源格式路由 ----------
+- name: p5-2-route
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p5_2_route.py
+      --input {{pipeline.parameters.tmp_dir}}/s1_dirs.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s2_routed.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S3: RLDS 分支转换 ----------
+- name: p5-3-convert-rlds
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p5_3_convert_rlds.py
+      --input {{pipeline.parameters.tmp_dir}}/s2_routed.jsonl
+      --tmp-dir {{pipeline.parameters.output_dir}}
+      --num-splits {{pipeline.parameters.num_splits}}
+      --vcodec {{pipeline.parameters.vcodec}}
+      $([ -n "{{pipeline.parameters.encoder_threads}}" ] && echo "--encoder-threads {{pipeline.parameters.encoder_threads}}" || echo "")
+      --output {{pipeline.parameters.tmp_dir}}/s3_rlds.jsonl
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S4: v2.1 分支转换 ----------
+- name: p5-4-convert-v21
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p5_4_convert_v21.py
+      --input {{pipeline.parameters.tmp_dir}}/s2_routed.jsonl
+      --tmp-dir {{pipeline.parameters.output_dir}}
+      --output {{pipeline.parameters.tmp_dir}}/s4_v21.jsonl
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S5: 跨本体对齐（可选） ----------
+- name: p5-5-align
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      export HF_HUB_OFFLINE=1 &&
+      if [ "{{pipeline.parameters.align}}" = "true" ]; then
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p5_5_align.py
+      --input {{pipeline.parameters.tmp_dir}}/s3_rlds.jsonl {{pipeline.parameters.tmp_dir}}/s4_v21.jsonl
+      --tmp-dir {{pipeline.parameters.output_dir}}
+      $([ -n "{{pipeline.parameters.target_fps}}" ] && echo "--target-fps {{pipeline.parameters.target_fps}}" || echo "")
+      --target-robot-type {{pipeline.parameters.target_robot_type}}
+      --normalize {{pipeline.parameters.normalize}}
+      --vcodec {{pipeline.parameters.vcodec}}
+      $([ -n "{{pipeline.parameters.encoder_threads}}" ] && echo "--encoder-threads {{pipeline.parameters.encoder_threads}}" || echo "")
+      --output {{pipeline.parameters.tmp_dir}}/s5_aligned.jsonl;
+      else echo "[P5-align] skipped (align=false)"; fi
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S6: 统一合并 ----------
+- name: p5-6-merge
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      export HF_HUB_OFFLINE=1 &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p5_6_merge.py
+      $([ "{{pipeline.parameters.align}}" = "true" ] && echo "--input {{pipeline.parameters.tmp_dir}}/s5_aligned.jsonl" || echo "--input {{pipeline.parameters.tmp_dir}}/s3_rlds.jsonl {{pipeline.parameters.tmp_dir}}/s4_v21.jsonl")
+      --output {{pipeline.parameters.output_dir}}/unified_v3
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+- name: step1-extract
+  taskTemplateName: p5-1-extract
+
+- name: step2-route
+  taskTemplateName: p5-2-route
+  dependencies:
+  - step1-extract
+
+- name: step3-convert-rlds
+  taskTemplateName: p5-3-convert-rlds
+  dependencies:
+  - step2-route
+
+- name: step4-convert-v21
+  taskTemplateName: p5-4-convert-v21
+  dependencies:
+  - step2-route
+
+- name: step5-align
+  taskTemplateName: p5-5-align
+  dependencies:
+  - step3-convert-rlds
+  - step4-convert-v21
+
+- name: step6-merge
+  taskTemplateName: p5-6-merge
+  dependencies:
+  - step5-align

@@ -1,0 +1,181 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址
+  defaultValue: <YOUR_IMAGE>
+
+taskTemplates:
+- name: p8-3-ensemble-writeout
+  type: CustomTask
+  inputs:
+  - name: queue_id
+    type: string
+  - name: priority
+    type: string
+    defaultValue: high
+  - name: bos_source_path
+    type: string
+    defaultValue: aihc-rdw-bj/aihc-daft
+  - name: bos_mount_path
+    type: string
+    defaultValue: /opt/aihc
+  - name: bos_data_source_path
+    type: string
+    defaultValue: <YOUR_BUCKET>/
+  - name: bos_data_mount_path
+    type: string
+    defaultValue: /mnt/bos
+  - name: input
+    type: string
+    hint: 输入 JSONL（s2_caption.jsonl 或合并后的多模型 jsonl）
+  - name: output
+    type: string
+    hint: 输出 result.jsonl
+  - name: tmp_dir
+    type: string
+    hint: 中间数据目录
+  - name: deliver_dir
+    type: string
+    hint: 交付包输出目录
+  - name: num_cpus
+    type: string
+    defaultValue: "1.0"
+  - name: head_cpu
+    type: int
+    defaultValue: 4
+  - name: head_memory
+    type: int
+    defaultValue: 8
+  - name: shared_memory
+    type: int
+    defaultValue: 8
+  - name: worker_replicas
+    type: int
+    defaultValue: 1
+  - name: worker_cpu
+    type: int
+    defaultValue: 4
+  - name: worker_memory
+    type: int
+    defaultValue: 8
+  spec:
+    queue: '{{inputs.parameters.queue_id}}'
+    priority: '{{inputs.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{inputs.parameters.bos_mount_path}}/workflow/p8_3_ensemble_writeout.py
+      --input {{inputs.parameters.input}}
+      --output {{inputs.parameters.output}}
+      --tmp-dir {{inputs.parameters.tmp_dir}}
+      --deliver-dir {{inputs.parameters.deliver_dir}}
+      --num-cpus {{inputs.parameters.num_cpus}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{inputs.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{inputs.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{inputs.parameters.bos_source_path}}'
+      mountPath: '{{inputs.parameters.bos_mount_path}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{inputs.parameters.bos_data_source_path}}'
+      mountPath: '{{inputs.parameters.bos_data_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+- name: p8-ensemble-writeout-task
+  taskTemplateName: p8-3-ensemble-writeout
+  inputs:
+  - name: queue_id
+    value: '<YOUR_GPU_QUEUE_ID>'
+  - name: priority
+    value: 'high'
+  - name: bos_source_path
+    value: aihc-rdw-bj/aihc-daft
+  - name: bos_mount_path
+    value: /opt/aihc
+  - name: bos_data_source_path
+    value: <YOUR_BUCKET>/
+  - name: bos_data_mount_path
+    value: /mnt/bos
+  - name: input
+    value: '/mnt/bos/<YOUR_TMP_PATH>/s2_caption.jsonl'
+  - name: output
+    value: '/mnt/bos/<YOUR_OUTPUT_PATH>/result.jsonl'
+  - name: tmp_dir
+    value: '/mnt/bos/<YOUR_TMP_PATH>'
+  - name: deliver_dir
+    value: '/mnt/bos/<YOUR_OUTPUT_PATH>/deliverable'
+  - name: num_cpus
+    value: '1.0'
+  - name: head_cpu
+    value: 6
+  - name: head_memory
+    value: 12
+  - name: shared_memory
+    value: 30
+  - name: worker_replicas
+    value: 2
+  - name: worker_cpu
+    value: 16
+  - name: worker_memory
+    value: 64

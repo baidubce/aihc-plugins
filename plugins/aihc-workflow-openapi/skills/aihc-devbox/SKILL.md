@@ -1,6 +1,6 @@
 ---
 name: aihc-devbox
-description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：按 spec 创建开发机（支持公网 BLB SSH 与 PFS 挂载）、连接已有开发机（TCP 探测与远端执行授权）、保存镜像前可写层清理与 KubeRay 探针检查、通过 OpenAPI 保存开发机为镜像（CreateDevInstanceImagePackJob）或轻量补层、校验镜像 digest，以及按 ID 安全删除开发机并复核 404。用户说「建一台开发机」「本地 ssh 连开发机」「把开发机打成镜像 / 保存为镜像」「清理开发机可写层」「删掉我建的开发机」时使用。
+description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：按 spec 创建开发机（支持公网 BLB SSH 与 PFS/BOS 挂载）、连接已有开发机（TCP 探测与远端执行授权）、保存镜像前可写层清理与 KubeRay 探针检查、通过 OpenAPI 保存开发机为镜像（CreateDevInstanceImagePackJob）或轻量补层、校验镜像 digest，以及按 ID 安全删除开发机并复核 404；另可列出当前账号的 BOS Bucket 与地域、按前缀列举对象，并给开发机或工作流配置 BOS 挂载。用户说「建一台开发机」「我有哪些 BOS bucket」「给开发机 / 工作流挂个 BOS」「本地 ssh 连开发机」「把开发机打成镜像 / 保存为镜像」「清理开发机可写层」「删掉我建的开发机」时使用。
 ---
 
 # aihc-devbox
@@ -11,11 +11,12 @@ description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：
 
 | 脚本 | 作用 |
 |---|---|
-| `scripts/devbox.py` | 开发机与保存镜像全生命周期：查同 VPC 应用型 BLB 与空闲端口、生成密钥、建机（支持挂 PFS）、等待就绪、写 SSH 配置、提交并轮询保存镜像任务、按 ID 删除并复核 `404` |
+| `scripts/devbox.py` | 开发机与保存镜像全生命周期：查同 VPC 应用型 BLB 与空闲端口、生成密钥、查询资源池绑定与已有开发机挂载、建机（支持 PFS/BOS）、给自建开发机追加 BOS 挂载（`add-bos`，先预览后确认）、等待就绪、写 SSH 配置、提交并轮询保存镜像任务、按 ID 删除并复核 `404` |
 | `scripts/aihc_api.py` | BCE v1 签名直调百舸 OpenAPI Action、空页终止完整分页查询及 BLB REST 接口，自动脱敏 32 位账号标识 |
 | `scripts/devbox_cleanup.sh` | 保存镜像前可写层清理：`MODE=list` 先列清单供确认，`MODE=delete` 清理凭据/日志/缓存并复核保留平台 SSH 登录脚本 |
 | `scripts/ccr_temp_password.py` | 经用户同意后为 CCR 企业版实例校验状态或签发短期临时密码（写入 `0600` 权限文件，不打印密码） |
 | `scripts/image_ref.py` | 只读查询镜像 manifest 与 digest；支持 `--patch-wget` 通过 Registry V2 零拉取补充 KubeRay 探针所需的 `wget` 兼容层 |
+| `scripts/bos.py` | BOS 只读查询：列出当前账号拥有的 Bucket 及地域、确认 Bucket 能否访问、按前缀列举对象，给出可填入挂载配置的 `sourcePath` |
 
 ---
 
@@ -23,17 +24,38 @@ description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：
 
 - **云端 API 凭证**：依次读取环境变量 `BCE_AK` + `BCE_SK` → `AIHC_AK` + `AIHC_SK` → `BCE_ACCESS_KEY` + `BCE_SECRET_KEY` → `$AIHC_DEVBOX_ENV`（默认 `~/.aihc-devbox/aksk.env`，权限须为 `0600`）。严禁读取打印明文密钥或将其传入开发机可写层。
 - **网络条件**：本机可访问 `aihc.<地域>.baidubce.com`、`blb.<地域>.baidubce.com`（HTTPS）及目标 BLB 公网 IP。
-- **计费与写操作门禁**：创建开发机、开启公网端口、签发临时凭证、保存镜像、删除开发机均须先向用户展示关键参数并取得当次确认；只读查询无需确认。
+- **计费与写操作门禁**：创建开发机、追加挂载、开机、关机、开启公网端口、签发临时凭证、保存或补层镜像、删除开发机均须先向用户展示关键参数并取得当次确认，不能自行判断用户已同意；只读查询无需确认。脚本已内置门禁：不带确认参数时只输出预览（退出码 2），用户确认后再带 `--confirm`（或 `delete --yes`）执行。完整清单见 [需要用户确认的关键节点](../pipeline-decompose/references/confirmation-gates.md)。
 
 ---
+
+## 管线开发先选环境
+
+先做[建机前的资源自查](../pipeline-decompose/references/resource-discovery.md)，再决定是否需要新建。优先用当前身份查询目标池绑定的 PFS、同池开发机的挂载和配对队列，不要求用户手填能查到的 ID 或路径。以下命令只读，可从已有实例反查池 ID：
+
+```bash
+python3 <skill_dir>/scripts/devbox.py inventory --region bj --name <项目关键词>
+python3 <skill_dir>/scripts/devbox.py pool-storage <池ID> --region bj --fallback-devboxes
+python3 <skill_dir>/scripts/devbox.py inventory --region bj --pool <池ID>
+python3 <skill_dir>/scripts/devbox.py inspect <开发机ID> --region bj
+```
+
+需要给开发机或工作流配置 BOS 存储时，按 [BOS 查询与配置参考](references/bos-query.md)用 `bos.py` 列桶、确认地域与访问权限并列举项目前缀，再写进新建 spec、用 `add-bos` 追加到已有自建开发机，或用 `pipeline-decompose` 的 `add_bos_datasource.py` 加进工作流模板。
+
+`inventory` 按 `onlyMyDevs=true` 分页，`complete=false` 表示未取全。`inspect` 仅对授权范围内的候选取详情；`mounts` 为 null 表示未获挂载信息，空数组仅表示没有直接的 PFS/BOS 卷。共享账号下只将其他实例的可见配置作参考，不登录、不修改。项目 BOS 不明时先查 `pool-storage` 的 `pfsIds`。加 `--fallback-devboxes` 后，没有 PFS 候选才自动回查同池已有开发机挂载；可加 `--name` 按项目缩小范围。绑定和历史配置不证明目录读写权限或实例运行状态。
+
+- **已有开发机**：优先走入口 B，已有 SSH 配置可用就不重复询问，不索取私钥或明文密码。经授权后在约定目录编写、调试和验证业务代码。即使能登录，也不默认获得清理、制作镜像或删除实例的权限。
+- **需建机且有项目代码**：先询问是否有配套镜像。由用户自行导入 CCR 镜像仓库，提供完整镜像引用，例如 `ccr-<实例>-vpc.cnc.<地域>.baidubce.com/<命名空间>/<镜像名>:<tag>`。确认目标资源池可以拉取后填入建机配置的 `image`。私有镜像需核对拉取授权和有效期，不把密码写入交付材料。
+- **输入数据**：建机前确认验证用的数据在哪里。用户的 BOS / PFS 路径写进 spec 的挂载；没有时用默认挂载的官方示例数据，或经同意下载少量公开素材到工作目录。来源顺序和各管线的示例数据见 [准备输入数据](../pipeline-decompose/references/sample-data.md)。
+- **只有需求或未提供配套镜像**：按同插件 [开发机选型指南](../pipeline-decompose/references/devbox-to-workflow.md#选择开发机和基础镜像) 的默认 Daft 镜像准备建机配置，按需补齐依赖。业务实现、算子定位和 RayJob 逐步验证由 `pipeline-decompose` 组织。
+- **需要更新工作流镜像**：可基于当前百舸开发机按下文保存新 tag，核对 digest 后将新引用交给工作流。原镜像已满足要求，且代码、模型通过共享挂载提供时，无需重新打包。
 
 ## 入口 A：从零创建开发机并配置 SSH
 
 ### 1. 选定资源池与队列
-使用同插件的 `aihc-gpu-pool-finder` 查询有空闲卡的资源池与队列（GPU 在描述中一律使用接口规格标识，如 `baidu.com/rtx_rpbzzz6_96g_cgpu`）：
+使用同插件的 `aihc-gpu-pool-finder` 查询有空闲卡的资源池与队列（GPU 在描述中一律使用接口规格标识，如 `baidu.com/<YOUR_GPU_SPEC>`）：
 - 全托管池（`aihc-` 前缀）建机传 Elastic 子队列 ID；自运维池（`cce-` 前缀）传队列名（如 `default`）。
 - **借用队列注意**：借用队列上的开发机可能被随时无通知回收，且 `ModifyDevInstance` 不支持更换队列（返回 `400 can't change resourcePool info`）；长耗时构建优先选非借用队列，在借用队列上改造完应立即保存镜像。
-- 优先使用无需认证即可拉取的公开基础镜像建机，避免私有镜像临时密码过期导致后续保存镜像失败。
+- 用户已提供可用的项目镜像时优先复用；没有配套镜像时优先选择无需认证即可拉取的公开基础镜像。若由私有镜像建机且稍后要保存新镜像，提前核对拉取凭证有效期。
 
 ### 2. 查找同 VPC 应用型 BLB 与空闲端口
 公网 SSH 可绑定与资源池同 VPC 的任一可用应用型 BLB（脚本自动过滤 `CCE/` 前缀的集群系统 BLB）：
@@ -44,19 +66,24 @@ python3 <skill_dir>/scripts/devbox.py ports <BLB_ID>
 ```
 
 ### 3. 编写 spec 并经用户确认后建机
-参照 `references/spec.example.json` 准备配置（如需与工作流共享 PFS 数据，填写可选 `pfs` 段），将队列、规格×卡数、CPU/内存/系统盘、镜像、PFS 挂载点及 BLB 端口列给用户确认后执行：
+参照 `references/spec.example.json` 准备配置。`pfs` 和 `bos` 各可传对象或列表。新建管线验证机时，在 spec 中显式加入官方 Daft 的只读 `bos`（`sourcePath` 为桶/前缀、`mountPath` 为容器绝对路径、`readOnly` 默认为 true）。通用 `create` 不自动添加卷。将队列、规格×卡数、CPU/内存/系统盘、镜像、PFS/BOS 源与挂载点、读写方式及 BLB 端口列给用户确认后执行：
 
 ```bash
-python3 <skill_dir>/scripts/devbox.py create spec.json
+python3 <skill_dir>/scripts/devbox.py create spec.json                          # 预览，输出 fingerprint
+python3 <skill_dir>/scripts/devbox.py create spec.json --confirm <fingerprint>  # 用户确认后建机
 python3 <skill_dir>/scripts/devbox.py wait <name>
 python3 <skill_dir>/scripts/devbox.py ssh-config <name>
 ssh <name>
 ```
 
-- `create` 先持久化 `clientToken` 到本地台账 `~/.aihc-devbox/state.json`，同名实例已存在时直接返回，防止重复建机。
+- `create` 先持久化 `clientToken` 到本地台账 `~/.aihc-devbox/state.json`；台账有同名且未标记删除的实例时直接返回。这不是实时状态。创建请求超时、返回结果不明或台账里的实例连不上时，先在正确账号和地域用 `inventory` 与 `inspect` 核对云端实例及项目归属，不换名称或 token 盲目重建。
 - 共享账号下只操作本地台账登记的自建实例，不复用、不修改他人开发机。
 - 状态 `1` 排队 → `2` 拉取/启动 → `3` 运行中（`18/19/20` 为失败）。刚变为 `3` 时容器内 `sshd` 可能仍需数十秒启动，首次连接若遇 `Connection refused` 可每 10 秒重试、最多等待 3 分钟。
 - 若停在状态 `1` 超过 10 分钟且 `podName` 为空，多为单节点同时满足卡数/CPU/内存/系统盘的余量不足，先删除后核查单节点最大余量。
+
+### 启动异常时查开发机事件
+
+开发机卡在调度、拉镜像或启动阶段时，可在同账号、同地域先用 `inventory` / `inspect` 核对准确的 `dv-*` ID，再按[开发机事件参考](references/devbox-events.md)查事件。正常启动无需查询。开发机事件不是工作流 `failureEvents`，也不是 RayJob Worker 日志。
 
 ---
 
@@ -98,7 +125,8 @@ ssh <name> 'MODE=delete bash -s' < <skill_dir>/scripts/devbox_cleanup.sh
 
 ```bash
 python3 <skill_dir>/scripts/ccr_temp_password.py --registry <VPC域名> --check
-python3 <skill_dir>/scripts/ccr_temp_password.py --registry <VPC域名> --hours 2 --out /tmp/ccr.env
+python3 <skill_dir>/scripts/ccr_temp_password.py --registry <VPC域名> --hours 2 --out /tmp/ccr.env            # 预览
+python3 <skill_dir>/scripts/ccr_temp_password.py --registry <VPC域名> --hours 2 --out /tmp/ccr.env --confirm  # 用户确认后签发
 ```
 
 ### 4. 提交并轮询保存镜像任务
@@ -106,7 +134,8 @@ python3 <skill_dir>/scripts/ccr_temp_password.py --registry <VPC域名> --hours 
 
 ```bash
 # 提交 CreateDevInstanceImagePackJob（提交后立即删除本地含密码的 pack.json）
-python3 <skill_dir>/scripts/devbox.py pack-image <name或dv-id> --pack-spec /tmp/pack.json
+python3 <skill_dir>/scripts/devbox.py pack-image <name或dv-id> --pack-spec /tmp/pack.json                          # 预览
+python3 <skill_dir>/scripts/devbox.py pack-image <name或dv-id> --pack-spec /tmp/pack.json --confirm <fingerprint>  # 用户确认后提交
 rm -f /tmp/pack.json
 
 # 轮询 DescribeDevInstanceImagePackJob 直至状态 5（完成）或 30（失败）
@@ -124,17 +153,37 @@ python3 <skill_dir>/scripts/devbox.py wait-pack <name或dv-id> <imagePackJobId>
   ```
 - **零拉取补齐 `wget` 探针层（可选快捷路径）**：当已有镜像代码环境完备、仅缺 `wget` 导致百舸 `RayJob` 探针失败时，无需启动开发机，经用户确认后可通过 Registry V2 接口直接追加 1KB Python3 `wget` 兼容层生成新 tag（需设置 `REGISTRY_USERNAME` / `REGISTRY_PASSWORD`）：
   ```bash
-  python3 <skill_dir>/scripts/image_ref.py --patch-wget <源镜像含tag> <目标新tag镜像>
+  python3 <skill_dir>/scripts/image_ref.py --patch-wget <源镜像含tag> <目标新tag镜像>            # 预览
+  python3 <skill_dir>/scripts/image_ref.py --patch-wget <源镜像含tag> <目标新tag镜像> --confirm  # 用户确认后推送
   ```
 
 ---
+
+## 开机、关机与定时关机
+
+`devbox.py` 不包含这三个操作，用 `aihc_api.py` 直接调公开 API。都是写操作，会改变计费状态，每次执行前向用户说明并取得确认；只操作本地台账里的自建实例。
+
+| 接口 | 调用 | 前置状态 |
+| --- | --- | --- |
+| [StartDevInstance](https://cloud.baidu.com/doc/AIHC/s/Fmbkovqsa) | `POST`，Query `devInstanceId` | `5` 已停止或 `18` 失败 |
+| [StopDevInstance](https://cloud.baidu.com/doc/AIHC/s/Ymbkoethu) | `POST`，Query `devInstanceId` | 除 `5`、`11`、`18`、`19`、`20` 外均可 |
+| [TimedStopDevInstance](https://cloud.baidu.com/doc/AIHC/s/Kmbkpd1zi) | `POST`，body `{"devInstanceId": "<dv-*>", "enable": true, "delaySec": <大于 3600 的秒数>}`；`enable: false` 取消 | `3` 运行中 |
+
+```bash
+python3 <skill_dir>/scripts/aihc_api.py call StartDevInstance --region <地域> --method POST --param devInstanceId=<dv-*> --confirm
+python3 <skill_dir>/scripts/devbox.py wait <name>
+python3 <skill_dir>/scripts/aihc_api.py call StopDevInstance --region <地域> --method POST --param devInstanceId=<dv-*> --confirm
+```
+
+开机后用 `wait` 等到状态 `3` 再连接；关机后用 `inspect` 回读到状态 `5`。原本停机的实例在验证完成后停回去。调试期间可以开启定时关机，避免忘记关机持续计费。
 
 ## 收尾：查看与安全删除开发机
 
 ```bash
 python3 <skill_dir>/scripts/devbox.py list
-python3 <skill_dir>/scripts/devbox.py delete <name> --yes
+python3 <skill_dir>/scripts/devbox.py delete <name>        # 预览要删除的实例
+python3 <skill_dir>/scripts/devbox.py delete <name> --yes  # 用户确认后删除
 ```
 
 - 删除操作不可逆，执行前必须取得用户确认；未要求删除时保留开发机并提醒持续计费。
-- `delete` 仅允许操作本地台账中自己创建的实例，提交后自动调用 `DescribeDevInstance` 复核返回 `HTTP 404`（`NotFound`）才判定为已彻底删除。
+- `delete` 仅允许操作本地台账中自己创建的实例，提交后调用 `DescribeDevInstance` 复核 `HTTP 404`（`NotFound`）。报告清理结果时，再用同账号、同地域的完整 `inventory` 核对精确 ID 不在列表中，并验证原 SSH 端点不可达（适用时）。单次 404 或单独连不上 SSH 不足以证明已删除。

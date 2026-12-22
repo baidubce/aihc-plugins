@@ -4,7 +4,7 @@
   "region": "bj",
   "pool": "<POOL_ID>",
   "queue": "<QUEUE_ID>",
-  "accelType": "baidu.com/rtx_rpbzzz6_96g_cgpu",
+  "accelType": "baidu.com/<YOUR_GPU_SPEC>",
   "accelCount": 1,
   "cpus": 16,
   "memory": 100,

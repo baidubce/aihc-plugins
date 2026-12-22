@@ -1,0 +1,608 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址（含 tag）
+  defaultValue: ccr-registry.baidubce.com/aihc/aihc-daft-gpu:0.5.2.2-cu121-py3.11-ubuntu22.04
+- name: queue_id  # [必填]
+  type: string
+  hint: AIHC 队列 ID
+  defaultValue: <YOUR_QUEUE_ID>
+- name: priority
+  type: string
+  hint: 任务优先级
+  defaultValue: high
+- name: pfs_id  # [必填]
+  type: string
+  hint: PFS 存储 ID
+  defaultValue: <YOUR_PFS_ID>
+- name: pfs_source_path
+  type: string
+  hint: PFS sourcePath
+  defaultValue: /
+- name: pfs_mount_path
+  type: string
+  hint: PFS 挂载点（中间数据与最终输出存储）
+  defaultValue: /mnt/pfs
+- name: bos_source_path
+  type: string
+  hint: BOS sourcePath（脚本+输入数据统一 bucket）
+  defaultValue: aihc-rdw-bj/aihc-daft
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点
+  defaultValue: /opt/aihc
+- name: tmp_dir  # [必填]
+  type: string
+  hint: 中间数据目录（6 个 step 共用，存于 PFS）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/tmp_data/p1
+- name: input_file  # [必填]
+  type: string
+  hint: 输入文件绝对路径（BOS 上）
+  defaultValue: /opt/aihc/data/embodied_pipelines/input_data/p1/manifest.json
+- name: output_file  # [必填]
+  type: string
+  hint: 最终输出文件路径（PFS 上）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/output_data/p1/clips.jsonl
+- name: no_undistort
+  type: string
+  hint: 是否跳过去畸变 (true/false)
+  defaultValue: "false"
+- name: head_cpu
+  type: int
+  hint: Head 节点 CPU 数
+  defaultValue: 4
+- name: head_memory
+  type: int
+  hint: Head 节点内存 (GB)
+  defaultValue: 8
+- name: shared_memory
+  type: int
+  hint: sharedMemory 大小 (GB)
+  defaultValue: 8
+- name: worker_replicas
+  type: int
+  hint: Worker 副本数
+  defaultValue: 1
+- name: worker_cpu
+  type: int
+  hint: Worker 节点 CPU 数
+  defaultValue: 6
+- name: worker_memory
+  type: int
+  hint: Worker 节点内存 (GB)
+  defaultValue: 12
+- name: worker_gpu
+  type: int
+  hint: Worker 节点 GPU 数
+  defaultValue: 0
+
+taskTemplates:
+# ---------- S1: 去畸变 ----------
+- name: p1-1-undistort
+  type: CustomTask
+  inputs:
+  - name: camera_model
+    type: string
+    defaultValue: pinhole
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      if [ "{{pipeline.parameters.no_undistort}}" = "true" ]; then
+        echo "[P1-S1] skip undistort"; exit 0;
+      fi;
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p1_1_undistort.py
+      --input {{pipeline.parameters.input_file}}
+      --output {{pipeline.parameters.tmp_dir}}/s1_undistort.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --camera-model {{inputs.parameters.camera_model}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S2: 按场景切分 ----------
+- name: p1-2-split-scene
+  type: CustomTask
+  inputs:
+  - name: detector
+    type: string
+    defaultValue: ContentDetector
+  - name: threshold
+    type: string
+    defaultValue: "27.0"
+  - name: min_scene_len
+    type: string
+    defaultValue: "15"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      if [ "{{pipeline.parameters.no_undistort}}" = "true" ]; then
+        INPUT_FILE="{{pipeline.parameters.input_file}}";
+        VIDEO_COL="video";
+      else
+        INPUT_FILE="{{pipeline.parameters.tmp_dir}}/s1_undistort.jsonl";
+        VIDEO_COL="undistorted";
+      fi;
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p1_2_split_scene.py
+      --input "$INPUT_FILE"
+      --output {{pipeline.parameters.tmp_dir}}/s2_split_scene.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --video-col "$VIDEO_COL"
+      --detector {{inputs.parameters.detector}}
+      --threshold {{inputs.parameters.threshold}}
+      --min-scene-len {{inputs.parameters.min_scene_len}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S3: 提取元数据 ----------
+- name: p1-3-metadata
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p1_3_metadata.py
+      --input {{pipeline.parameters.tmp_dir}}/s2_split_scene.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s3_metadata.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S4: 清晰度评分 ----------
+- name: p1-4-sharpness
+  type: CustomTask
+  inputs:
+  - name: method
+    type: string
+    defaultValue: laplacian
+  - name: fps
+    type: string
+    defaultValue: "2.0"
+  - name: max_frames
+    type: string
+    defaultValue: "60"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p1_4_sharpness.py
+      --input {{pipeline.parameters.tmp_dir}}/s3_metadata.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s4_sharpness.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --method {{inputs.parameters.method}}
+      --fps {{inputs.parameters.fps}}
+      --max-frames {{inputs.parameters.max_frames}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S5: 运动分 ----------
+- name: p1-5-motion
+  type: CustomTask
+  inputs:
+  - name: optical_flow_algorithm
+    type: string
+    defaultValue: farneback
+  - name: use_cuda
+    type: string
+    defaultValue: "false"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p1_5_motion.py
+      --input {{pipeline.parameters.tmp_dir}}/s4_sharpness.jsonl
+      --output {{pipeline.parameters.tmp_dir}}/s5_motion.jsonl
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --optical-flow-algorithm {{inputs.parameters.optical_flow_algorithm}}
+      $([ "{{inputs.parameters.use_cuda}}" = "true" ] && echo "--use-cuda" || echo "")
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S6: 质量过滤 ----------
+- name: p1-6-filter
+  type: CustomTask
+  inputs:
+  - name: clarity_min
+    type: string
+    defaultValue: "20.0"
+  - name: motion_min
+    type: string
+    defaultValue: "0.05"
+  - name: min_duration
+    type: string
+    defaultValue: "0.5"
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p1_6_filter.py
+      --input {{pipeline.parameters.tmp_dir}}/s5_motion.jsonl
+      --output {{pipeline.parameters.output_file}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --clarity-min {{inputs.parameters.clarity_min}}
+      --motion-min {{inputs.parameters.motion_min}}
+      --min-duration {{inputs.parameters.min_duration}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+- name: step1-undistort
+  taskTemplateName: p1-1-undistort
+  inputs:
+  - name: camera_model
+    value: 'pinhole'
+
+- name: step2-split-scene
+  taskTemplateName: p1-2-split-scene
+  dependencies:
+  - step1-undistort
+  inputs:
+  - name: detector
+    value: 'ContentDetector'
+  - name: threshold
+    value: '27.0'
+  - name: min_scene_len
+    value: '15'
+
+- name: step3-metadata
+  taskTemplateName: p1-3-metadata
+  dependencies:
+  - step2-split-scene
+
+- name: step4-sharpness
+  taskTemplateName: p1-4-sharpness
+  dependencies:
+  - step3-metadata
+  inputs:
+  - name: method
+    value: 'laplacian'
+  - name: fps
+    value: '2.0'
+  - name: max_frames
+    value: '60'
+
+- name: step5-motion
+  taskTemplateName: p1-5-motion
+  dependencies:
+  - step4-sharpness
+  inputs:
+  - name: optical_flow_algorithm
+    value: 'farneback'
+  - name: use_cuda
+    value: 'false'
+
+- name: step6-filter
+  taskTemplateName: p1-6-filter
+  dependencies:
+  - step5-motion
+  inputs:
+  - name: clarity_min
+    value: '20.0'
+  - name: motion_min
+    value: '0.05'
+  - name: min_duration
+    value: '0.5'

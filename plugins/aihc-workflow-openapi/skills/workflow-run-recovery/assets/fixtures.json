@@ -717,5 +717,5 @@
       }
     }
   },
-  "description": "脱敏样例集合，形状取自真实运行证据，ID 一律占位；顶层 cases 下每个场景一个键。随附的样例工作目录改由 assets/workdir-sample.json 描述，用 scripts/quarantine_move.py --sample-from 物化后再预演或移动。"
+  "description": "脱敏样例集合，形状取自真实运行证据，ID 一律占位；顶层 cases 下每个场景一个键。随附的样例工作目录由 assets/workdir-sample.json 描述，用 scripts/quarantine_move.py --sample-from 物化后再预演或移动。"
 }

@@ -1,0 +1,172 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址
+  defaultValue: ccr-registry.baidubce.com/aihc/aihc-daft-gpu:0.5.2.2-cu121-py3.11-ubuntu22.04
+
+taskTemplates:
+- name: p5-2-route
+  type: CustomTask
+  inputs:
+  - name: queue_id
+    type: string
+  - name: priority
+    type: string
+    defaultValue: high
+  - name: pfs_source_path
+    type: string
+    defaultValue: /
+  - name: pfs_mount_path
+    type: string
+    defaultValue: /mnt/pfs
+  - name: pfs_id
+    type: string
+  - name: input_file
+    type: string
+    hint: p5_1 输出的目录清单 JSONL
+  - name: output_file
+    type: string
+    hint: 路由结果 JSONL（含 dir, fmt 列）
+  - name: tmp_dir
+    type: string
+  - name: bos_source_path
+    type: string
+    defaultValue: aihc-rdw-bj/aihc-daft
+  - name: bos_mount_path
+    type: string
+    defaultValue: /opt/aihc
+  - name: head_cpu
+    type: int
+    defaultValue: 4
+  - name: head_memory
+    type: int
+    defaultValue: 8
+  - name: shared_memory
+    type: int
+    defaultValue: 8
+  - name: worker_replicas
+    type: int
+    defaultValue: 1
+  - name: worker_cpu
+    type: int
+    defaultValue: 6
+  - name: worker_memory
+    type: int
+    defaultValue: 12
+  spec:
+    queue: '{{inputs.parameters.queue_id}}'
+    priority: '{{inputs.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{inputs.parameters.bos_mount_path}}/workflow/p5_2_route.py
+      --input {{inputs.parameters.input_file}}
+      --output {{inputs.parameters.output_file}}
+      --tmp-dir {{inputs.parameters.tmp_dir}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{inputs.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{inputs.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{inputs.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{inputs.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{inputs.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{inputs.parameters.pfs_source_path}}'
+      mountPath: '{{inputs.parameters.pfs_mount_path}}'
+      name: '{{inputs.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{inputs.parameters.bos_source_path}}'
+      mountPath: '{{inputs.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+- name: p5-route-task
+  taskTemplateName: p5-2-route
+  inputs:
+  - name: queue_id
+    value: '<YOUR_QUEUE_ID>'
+  - name: priority
+    value: 'high'
+  - name: pfs_id
+    value: '<YOUR_PFS_ID>'
+  - name: pfs_source_path
+    value: /
+  - name: pfs_mount_path
+    value: /mnt/pfs
+  - name: input_file
+    value: '/mnt/pfs/<YOUR_PATH>/tmp_data/p5/s1_dirs.jsonl'
+  - name: output_file
+    value: '/mnt/pfs/<YOUR_PATH>/tmp_data/p5/s2_routed.jsonl'
+  - name: tmp_dir
+    value: '/mnt/pfs/<YOUR_PATH>/tmp_data/p5'
+  - name: bos_source_path
+    value: aihc-rdw-bj/aihc-daft
+  - name: bos_mount_path
+    value: /opt/aihc
+  - name: worker_replicas
+    value: 1
+  - name: head_cpu
+    value: 4
+  - name: head_memory
+    value: 8
+  - name: shared_memory
+    value: 8
+  - name: worker_cpu
+    value: 6
+  - name: worker_memory
+    value: 12

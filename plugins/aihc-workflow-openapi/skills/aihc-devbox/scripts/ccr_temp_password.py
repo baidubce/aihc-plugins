@@ -173,6 +173,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--hours", type=int, help="临时密码有效期（小时，正整数）")
     ap.add_argument("--out", help="输出 env 文件路径")
     ap.add_argument("--force", action="store_true", help="输出文件已存在时覆盖")
+    ap.add_argument("--confirm", action="store_true",
+                    help="签发会生成不能提前吊销的临时密码；先不带本参数预览，用户确认后再加")
     return ap
 
 
@@ -180,7 +182,7 @@ def main() -> int:
     """命令行主入口。
 
     Returns:
-        退出码（0 成功，1 接口异常，2 参数或凭证缺失，3 网络错误）
+        退出码（0 成功，1 接口异常，2 参数或凭证缺失或仅预览，3 网络错误）
     """
     args = build_parser().parse_args()
     m = REGISTRY_RE.match(args.registry.strip().split("/")[0])
@@ -214,6 +216,10 @@ def main() -> int:
         if args.check:
             print(f"实例运行正常；登录用户名已确认；保存镜像请填 VPC 域名：{info.get('privateURL')}")
             return 0
+        if not args.confirm:
+            print(f"预览：将为实例 {instance_id}（{region}）签发有效期 {args.hours} 小时的临时密码，写入 {args.out}；"
+                  "签出后不能提前吊销，到期自动失效。用户确认后加 --confirm 重新执行。")
+            return 2
         issued = datetime.datetime.now(datetime.timezone.utc)
         status, cred = call_ccr(ak, sk, "POST", host, f"/v1/instances/{instance_id}/credential",
                                 {"duration": args.hours})

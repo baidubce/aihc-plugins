@@ -1,6 +1,6 @@
 {
-  "status": "pending-customer-confirmation",
-  "status_note": "默认待确认；只有客户明确确认后，才能由客户把 status 改成 approved-bounded-recovery。填好占位符的模板不是客户已确认的凭证。",
+  "status": "pending-user-confirmation",
+  "status_note": "默认待确认；只有用户明确确认后，才能由用户把 status 改成 approved-bounded-recovery。填好占位符的模板不是用户已确认的凭证。",
   "parent_authorization": "<上级授权文件路径；没有就写 none>",
   "diagnosis": {
     "run_id": "<运行 ID>",

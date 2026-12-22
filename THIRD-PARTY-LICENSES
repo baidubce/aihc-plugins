@@ -164,13 +164,56 @@ below are runtime dependencies installed by the user, or quoted excerpts.
               the Python package.
   Modified:   no
 
+  Component:  daft
+  Version:    any (provided by the platform runtime image)
+  Homepage:   https://github.com/Eventual-Inc/Daft
+  License:    Apache-2.0
+  License URL:https://github.com/Eventual-Inc/Daft/blob/main/LICENSE
+  Usage:      Imported by the aihc-workflow-openapi pipeline-decompose reference
+              step scripts; provided by the user's runtime image, not
+              distributed with this product.
+  Modified:   no
+
+  Component:  lance (pylance)
+  Version:    any (provided by the platform runtime image)
+  Homepage:   https://github.com/lancedb/lance
+  License:    Apache-2.0
+  License URL:https://github.com/lancedb/lance/blob/main/LICENSE
+  Usage:      Imported by the aihc-workflow-openapi pipeline-decompose reference
+              step scripts (Lance tables); provided by the user's runtime image,
+              not distributed with this product.
+  Modified:   no
+
+  Component:  pyarrow
+  Version:    any (provided by the platform runtime image)
+  Homepage:   https://arrow.apache.org
+  License:    Apache-2.0
+  License URL:https://github.com/apache/arrow/blob/main/LICENSE.txt
+  Usage:      Imported by the aihc-workflow-openapi pipeline-decompose reference
+              step scripts; provided by the user's runtime image, not
+              distributed with this product.
+  Modified:   no
+
+  Component:  torch (PyTorch)
+  Version:    any (provided by the platform runtime image)
+  Homepage:   https://pytorch.org
+  License:    BSD-3-Clause
+  License URL:https://github.com/pytorch/pytorch/blob/main/LICENSE
+  Usage:      Imported by the aihc-workflow-openapi pipeline-decompose reference
+              step scripts; provided by the user's runtime image, not
+              distributed with this product.
+  Modified:   no
+
   Component:  PyYAML
   Version:    any (user-installed)
   Homepage:   https://github.com/yaml/pyyaml
   License:    MIT
   License URL:https://github.com/yaml/pyyaml/blob/master/LICENSE
   Usage:      Used by aihc-eval baidu-add-benchmark probe_form_defaults.sh (inline
-              python); installed by the user, not distributed with this product.
+              python), aihc-workflow-openapi pipeline-decompose
+              add_bos_datasource.py and the template-editing snippets in the
+              workflow-openapi and pipeline-decompose SKILL.md files; installed
+              by the user, not distributed with this product.
   Modified:   no
 
   Component:  uv

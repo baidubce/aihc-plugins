@@ -1,0 +1,1548 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址
+  defaultValue: <YOUR_IMAGE>
+- name: cpu_queue_id
+  type: string
+  hint: CPU 队列 ID
+  defaultValue: <YOUR_QUEUE_ID>
+- name: gpu_queue_id
+  type: string
+  hint: GPU 队列 ID
+  defaultValue: <YOUR_QUEUE_ID>
+- name: priority
+  type: string
+  defaultValue: high
+- name: pfs_id
+  type: string
+  hint: PFS 实例 ID
+  defaultValue: <YOUR_PFS_ID>
+- name: pfs_source_path
+  type: string
+  defaultValue: /
+- name: pfs_mount_path
+  type: string
+  defaultValue: /mnt/pfs
+- name: bos_source_path
+  type: string
+  hint: BOS sourcePath（代码/模型）
+  defaultValue: aihc-rdw-bj/aihc-daft
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点（代码/模型）
+  defaultValue: /opt/aihc
+- name: input
+  type: string
+  hint: 源视频 manifest.jsonl 路径
+  defaultValue: /mnt/pfs/<YOUR_PATH>/input_data/p6/manifest.jsonl
+- name: lance_uri
+  type: string
+  hint: Lance 宽表 URI（s01-s10 共用）
+  defaultValue: bos://<YOUR_BUCKET>/aihc/<YOUR_PATH>/episodes.lance
+- name: tmp_dir
+  type: string
+  hint: 中间数据目录
+  defaultValue: /mnt/pfs/<YOUR_PATH>/tmp_data/p6
+- name: output_dir
+  type: string
+  hint: 最终产物输出目录
+  defaultValue: /mnt/pfs/<YOUR_PATH>/output_data/p6
+# BOS 凭证
+- name: bos_env_file
+  type: string
+  hint: BOS 凭证文件路径（含 BOS_ACCESS_KEY/BOS_SECRET_KEY）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/env/bos_env
+# S00 IngestToLance
+- name: s00_source
+  type: string
+  defaultValue: manifest
+- name: s00_force
+  type: string
+  hint: 传 "--force" 则强制覆盖 Lance 表，留空则增量 append
+  defaultValue: "--force"
+# S02 SplitScene
+- name: threshold
+  type: string
+  defaultValue: "27.0"
+- name: min_scene_len
+  type: string
+  defaultValue: "15"
+- name: s02_num_cpus
+  type: string
+  defaultValue: "4.0"
+- name: s02_worker_replicas
+  type: int
+  defaultValue: 4
+- name: s02_worker_cpu
+  type: int
+  defaultValue: 16
+- name: s02_worker_memory
+  type: int
+  defaultValue: 64
+# S03 EmbedVideo
+- name: embed_model_name
+  type: string
+  defaultValue: /opt/aihc/model/nvidia/Cosmos-Embed1-448p
+- name: s03_num_gpus
+  type: string
+  defaultValue: "1.0"
+- name: s03_worker_replicas
+  type: int
+  defaultValue: 2
+- name: s03_worker_gpu
+  type: int
+  defaultValue: 1
+# S04 KMeans
+- name: n_clusters
+  type: string
+  defaultValue: "1024"
+# S06 DOVER
+- name: dover_model_name
+  type: string
+  defaultValue: /opt/aihc/model/dover
+- name: dover_backend
+  type: string
+  defaultValue: dover
+- name: dover_laion_mlp_path
+  type: string
+  defaultValue: /opt/aihc/model/laion_aesthetic_v2
+- name: dover_clip_model
+  type: string
+  defaultValue: /opt/aihc/model/openai/clip-vit-large-patch14
+- name: dover_num_frames
+  type: string
+  defaultValue: "32"
+- name: dover_num_clips
+  type: string
+  defaultValue: "1"
+# S07 NSFW
+- name: nsfw_model_name
+  type: string
+  defaultValue: /opt/aihc/model/Falconsai/nsfw_image_detection
+# S08 Filter
+- name: dover_aesthetic_min
+  type: string
+  defaultValue: "3.0"
+- name: nsfw_threshold
+  type: string
+  defaultValue: "0.5"
+# S09 Caption
+- name: caption_model_name
+  type: string
+  defaultValue: /opt/aihc/model/Qwen2.5-VL-7B-Instruct
+- name: s09_num_gpus
+  type: string
+  defaultValue: "2.0"
+- name: s09_backend
+  type: string
+  defaultValue: auto
+- name: s09_tensor_parallel_size
+  type: string
+  defaultValue: "-1"
+- name: s09_gpu_memory_utilization
+  type: string
+  defaultValue: "0.85"
+- name: s09_max_model_len
+  type: string
+  defaultValue: "-1"
+- name: s09_worker_replicas
+  type: int
+  defaultValue: 2
+- name: s09_worker_cpu
+  type: int
+  defaultValue: 16
+- name: s09_worker_memory
+  type: int
+  defaultValue: 128
+- name: s09_worker_gpu
+  type: int
+  defaultValue: 2
+# S10 Shard
+- name: max_shard_size_mb
+  type: string
+  defaultValue: "512.0"
+- name: shard_prefix
+  type: string
+  defaultValue: shard
+- name: max_samples_per_shard
+  type: string
+  defaultValue: "10000"
+# S11 Export LeRobot
+- name: repo_id
+  type: string
+  defaultValue: p6_curated_v3
+- name: s11_fps
+  type: string
+  defaultValue: "30"
+- name: s11_robot_type
+  type: string
+  defaultValue: generic_hand
+- name: s11_action_dim
+  type: string
+  defaultValue: "7"
+# 通用资源
+- name: head_cpu
+  type: int
+  defaultValue: 6
+- name: head_memory
+  type: int
+  defaultValue: 12
+- name: shared_memory
+  type: int
+  defaultValue: 30
+
+taskTemplates:
+# ========== S00: Ingest to Lance ==========
+- name: p6-00-ingest-to-lance
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_00_ingest_to_lance.py
+      --manifest {{pipeline.parameters.input}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --source {{pipeline.parameters.s00_source}}
+      --num-cpus 1.0
+      {{pipeline.parameters.s00_force}}
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 2
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S01: Ingest ==========
+- name: p6-01-ingest
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_01_ingest.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --num-cpus 1.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 2
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S02: Split Scene (CPU) ==========
+- name: p6-02-split-scene
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_02_split_scene.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --threshold {{pipeline.parameters.threshold}}
+      --min-scene-len {{pipeline.parameters.min_scene_len}}
+      --num-cpus {{pipeline.parameters.s02_num_cpus}}
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s02_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.s02_worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.s02_worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S03: Embed Video (GPU) ==========
+- name: p6-03-embed-video
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_03_embed_video.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-name {{pipeline.parameters.embed_model_name}}
+      --num-cpus 2.0
+      --num-gpus {{pipeline.parameters.s03_num_gpus}}
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.embed_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s03_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_SPEC>
+          quantity: '{{pipeline.parameters.s03_worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.embed_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S04: KMeans (CPU) ==========
+- name: p6-04-kmeans
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_04_kmeans.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --n-clusters {{pipeline.parameters.n_clusters}}
+      --num-cpus 4.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S05: Dedup (CPU) ==========
+- name: p6-05-dedup
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_05_dedup.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --threshold 0.95
+      --num-cpus 4.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 3
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S06: DOVER Aesthetic (GPU) ==========
+- name: p6-06-dover-aesthetic
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_06_dover_aesthetic.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-path {{pipeline.parameters.dover_model_name}}
+      --backend {{pipeline.parameters.dover_backend}}
+      --laion-mlp-path {{pipeline.parameters.dover_laion_mlp_path}}
+      --clip-model {{pipeline.parameters.dover_clip_model}}
+      --num-frames {{pipeline.parameters.dover_num_frames}}
+      --num-clips {{pipeline.parameters.dover_num_clips}}
+      --num-cpus 2.0
+      --num-gpus 0.5
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.dover_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 3
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_SPEC>
+          quantity: 1
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.dover_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S07: NSFW Video (GPU) ==========
+- name: p6-07-nsfw-video
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_07_nsfw_video.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-name {{pipeline.parameters.nsfw_model_name}}
+      --num-cpus 2.0
+      --num-gpus 0.25
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.nsfw_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 3
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_SPEC>
+          quantity: 1
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.nsfw_model_name}}"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S08: Filter (CPU) ==========
+- name: p6-08-filter
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_08_filter.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --dover-aesthetic-min {{pipeline.parameters.dover_aesthetic_min}}
+      --nsfw-threshold {{pipeline.parameters.nsfw_threshold}}
+      --num-cpus 1.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 2
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S09: Caption (GPU) ==========
+- name: p6-09-caption
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.gpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_09_caption.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --model-name {{pipeline.parameters.caption_model_name}}
+      --backend {{pipeline.parameters.s09_backend}}
+      --tensor-parallel-size {{pipeline.parameters.s09_tensor_parallel_size}}
+      --gpu-memory-utilization {{pipeline.parameters.s09_gpu_memory_utilization}}
+      --max-model-len {{pipeline.parameters.s09_max_model_len}}
+      --num-cpus 2.0
+      --num-gpus {{pipeline.parameters.s09_num_gpus}}
+      --concurrency 1
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: AIHC_MODEL_DIR
+          value: "{{pipeline.parameters.caption_model_name}}"
+        - name: CUDA_VISIBLE_DEVICES
+          value: "0,1"
+        - name: VLM_NUM_GPUS
+          value: "2"
+        - name: VLM_CONCURRENCY
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.s09_worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.s09_worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.s09_worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        - name: baidu.com/<YOUR_GPU_SPEC>
+          quantity: '{{pipeline.parameters.s09_worker_gpu}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: CUDA_VISIBLE_DEVICES
+          value: "0,1"
+        - name: VLM_NUM_GPUS
+          value: "2"
+        - name: VLM_CONCURRENCY
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S10: Shard (CPU) ==========
+- name: p6-10-shard
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_10_shard.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --output-dir {{pipeline.parameters.output_dir}}/shards
+      --shard-prefix {{pipeline.parameters.shard_prefix}}
+      --max-shard-size-mb {{pipeline.parameters.max_shard_size_mb}}
+      --max-samples-per-shard {{pipeline.parameters.max_samples_per_shard}}
+      --num-cpus 2.0
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 0
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ========== S11: Export LeRobot v3.0 (CPU) ==========
+- name: p6-11-export-lerobot-v30
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.cpu_queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      source {{pipeline.parameters.bos_env_file}} &&
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p6_11_export_lerobot_v30.py
+      --input {{pipeline.parameters.lance_uri}}
+      --output {{pipeline.parameters.lance_uri}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}
+      --out {{pipeline.parameters.output_dir}}/lerobot_v3
+      --repo-id {{pipeline.parameters.repo_id}}
+      --fps {{pipeline.parameters.s11_fps}}
+      --robot-type {{pipeline.parameters.s11_robot_type}}
+      --action-dim {{pipeline.parameters.s11_action_dim}}
+      --num-cpus 1.0
+      --concurrency 1
+      --batch-size 1
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: 2
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: 16
+        - name: memory
+          quantity: 64
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        - name: DAFT_RUNNER
+          value: "ray"
+        - name: BOS_ENDPOINT
+          value: "https://bj.bcebos.com"
+        - name: BOS_S3_ENDPOINT
+          value: "https://s3.bj.bcebos.com"
+        - name: BOS_REGION
+          value: "bj"
+        - name: LANCE_DATA_STORAGE_VERSION
+          value: "stable"
+        - name: LANCE_ENABLE_V2_MANIFEST_PATHS
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+# ========== DAG: 线性 12 步 ==========
+tasks:
+- name: step00-ingest-to-lance
+  taskTemplateName: p6-00-ingest-to-lance
+
+- name: step01-ingest
+  taskTemplateName: p6-01-ingest
+  dependencies:
+  - step00-ingest-to-lance
+
+- name: step02-split-scene
+  taskTemplateName: p6-02-split-scene
+  dependencies:
+  - step01-ingest
+
+- name: step03-embed-video
+  taskTemplateName: p6-03-embed-video
+  dependencies:
+  - step02-split-scene
+
+- name: step04-kmeans
+  taskTemplateName: p6-04-kmeans
+  dependencies:
+  - step03-embed-video
+
+- name: step05-dedup
+  taskTemplateName: p6-05-dedup
+  dependencies:
+  - step04-kmeans
+
+- name: step06-dover-aesthetic
+  taskTemplateName: p6-06-dover-aesthetic
+  dependencies:
+  - step05-dedup
+
+- name: step07-nsfw-video
+  taskTemplateName: p6-07-nsfw-video
+  dependencies:
+  - step06-dover-aesthetic
+
+- name: step08-filter
+  taskTemplateName: p6-08-filter
+  dependencies:
+  - step07-nsfw-video
+
+- name: step09-caption
+  taskTemplateName: p6-09-caption
+  dependencies:
+  - step08-filter
+
+- name: step10-shard
+  taskTemplateName: p6-10-shard
+  dependencies:
+  - step09-caption
+
+- name: step11-export-lerobot
+  taskTemplateName: p6-11-export-lerobot-v30
+  dependencies:
+  - step09-caption

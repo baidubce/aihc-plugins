@@ -338,9 +338,17 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--patch-wget", nargs=2, metavar=("SRC_REF", "DST_REF"),
                     help="在源镜像上零拉取追加 1KB Python3 wget 层并推送到同仓库新 tag")
+    ap.add_argument("--confirm", action="store_true",
+                    help="--patch-wget 会推送新 tag；先不带本参数预览，用户确认后再加")
     ap.add_argument("refs", nargs="*", help="待只读校验的镜像引用列表")
     args = ap.parse_args(argv)
     if args.patch_wget:
+        if not args.confirm:
+            src, dst = args.patch_wget
+            print(json.dumps({"preview": True, "action": "push image tag", "source": src, "target": dst,
+                              "note": "appends a wget layer and pushes a new tag; re-run with --confirm "
+                                      "after user confirmation"}, ensure_ascii=False))
+            return 2
         return patch_wget_image(args.patch_wget[0], args.patch_wget[1])
     if not args.refs:
         ap.print_help()

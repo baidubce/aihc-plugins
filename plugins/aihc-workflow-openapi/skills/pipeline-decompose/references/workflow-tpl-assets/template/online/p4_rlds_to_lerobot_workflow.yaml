@@ -1,0 +1,259 @@
+# Copyright 2026 Baidu, Inc. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+version: v1
+kind: PipelineTemplate
+
+inputs:
+- name: image
+  type: string
+  hint: 镜像地址（含 tag）
+  defaultValue: ccr-registry.baidubce.com/aihc/aihc-daft-gpu:0.5.2.2-cu121-py3.11-ubuntu22.04
+- name: queue_id
+  type: string
+  hint: AIHC 队列 ID
+  defaultValue: <YOUR_QUEUE_ID>
+- name: priority
+  type: string
+  hint: 任务优先级
+  defaultValue: high
+- name: pfs_id
+  type: string
+  hint: PFS 存储 ID
+  defaultValue: <YOUR_PFS_ID>
+- name: pfs_source_path
+  type: string
+  hint: PFS sourcePath
+  defaultValue: /
+- name: pfs_mount_path
+  type: string
+  hint: PFS 挂载点
+  defaultValue: /mnt/pfs
+- name: bos_source_path
+  type: string
+  hint: BOS sourcePath
+  defaultValue: aihc-rdw-bj/aihc-daft
+- name: bos_mount_path
+  type: string
+  hint: BOS 挂载点
+  defaultValue: /opt/aihc
+- name: dataset
+  type: string
+  hint: OXE 数据集名，如 cmu_play_fusion
+  defaultValue: cmu_play_fusion
+- name: input_dir
+  type: string
+  hint: 含 RLDS 数据集的父目录（BOS 挂载路径）
+  defaultValue: /opt/aihc/data/embodied_pipelines/input_data/p4/oxe
+- name: tmp_dir
+  type: string
+  hint: 中间数据目录（分片落盘 + handoff JSONL）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/tmp_data/p4
+- name: output_dir
+  type: string
+  hint: 合并后 v3.0 数据集根目录（最终产物）
+  defaultValue: /mnt/pfs/<YOUR_PATH>/output_data/p4/cmu_play_fusion
+- name: num_splits
+  type: int
+  hint: 分片数
+  defaultValue: 2
+- name: no_videos
+  type: string
+  hint: 是否跳过视频生成 (true/false)
+  defaultValue: "false"
+- name: vcodec
+  type: string
+  hint: 视频编码器（h264/auto/libsvtav1）
+  defaultValue: h264
+- name: encoder_threads
+  type: string
+  hint: 每个编码器实例的线程数（空=不限制）
+  defaultValue: ""
+- name: no_cleanup
+  type: string
+  hint: 合并后是否保留分片子目录 (true/false)
+  defaultValue: "false"
+- name: head_cpu
+  type: int
+  hint: Head 节点 CPU 数
+  defaultValue: 4
+- name: head_memory
+  type: int
+  hint: Head 节点内存 (GB)
+  defaultValue: 20
+- name: shared_memory
+  type: int
+  hint: sharedMemory 大小 (GB)
+  defaultValue: 4
+- name: worker_replicas
+  type: int
+  hint: Worker 副本数
+  defaultValue: 1
+- name: worker_cpu
+  type: int
+  hint: Worker 节点 CPU 数
+  defaultValue: 6
+- name: worker_memory
+  type: int
+  hint: Worker 节点内存 (GB)
+  defaultValue: 24
+
+taskTemplates:
+# ---------- S1: RLDS/OXE 分片转换 ----------
+- name: p4-1-convert
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      DAFT_RUNNER=ray python3 {{pipeline.parameters.bos_mount_path}}/workflow/p4_1_convert.py
+      --dataset {{pipeline.parameters.dataset}}
+      --input {{pipeline.parameters.input_dir}}
+      --tmp-dir {{pipeline.parameters.tmp_dir}}/shards
+      --output {{pipeline.parameters.tmp_dir}}/s1_convert.jsonl
+      --num-splits {{pipeline.parameters.num_splits}}
+      $([ "{{pipeline.parameters.no_videos}}" = "true" ] && echo "--no-videos" || echo "")
+      --vcodec {{pipeline.parameters.vcodec}}
+      $([ -n "{{pipeline.parameters.encoder_threads}}" ] && echo "--encoder-threads {{pipeline.parameters.encoder_threads}}" || echo "")
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+# ---------- S2: 合并分片 ----------
+- name: p4-2-merge
+  type: CustomTask
+  spec:
+    queue: '{{pipeline.parameters.queue_id}}'
+    priority: '{{pipeline.parameters.priority}}'
+    jobType: RayJob
+    command: >-
+      export LD_LIBRARY_PATH=$(python3 -c "import os,sys;print(os.path.join(sys.prefix,'lib'))"):$LD_LIBRARY_PATH &&
+      python3 {{pipeline.parameters.bos_mount_path}}/workflow/p4_2_merge.py
+      --input {{pipeline.parameters.tmp_dir}}/s1_convert.jsonl
+      --output {{pipeline.parameters.output_dir}}
+      --repo-id {{pipeline.parameters.dataset}}
+      --num-splits {{pipeline.parameters.num_splits}}
+      $([ "{{pipeline.parameters.no_cleanup}}" = "true" ] && echo "--no-cleanup" || echo "")
+    jobSpec:
+      Head:
+        replicas: 1
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.head_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.head_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+      Worker:
+        replicas: '{{pipeline.parameters.worker_replicas}}'
+        restartPolicy: Never
+        image: '{{pipeline.parameters.image}}'
+        resources:
+        - name: cpu
+          quantity: '{{pipeline.parameters.worker_cpu}}'
+        - name: memory
+          quantity: '{{pipeline.parameters.worker_memory}}'
+        - name: sharedMemory
+          quantity: '{{pipeline.parameters.shared_memory}}'
+        cardLabel: ""
+        envs:
+        - name: LOG_COLLECTION
+          value: "true"
+        command: ""
+        args: ""
+        postStart: ""
+        preStop: ""
+    datasources:
+    - type: pfs
+      sourcePath: '{{pipeline.parameters.pfs_source_path}}'
+      mountPath: '{{pipeline.parameters.pfs_mount_path}}'
+      name: '{{pipeline.parameters.pfs_id}}'
+    - type: bos
+      name: ""
+      sourcePath: '{{pipeline.parameters.bos_source_path}}'
+      mountPath: '{{pipeline.parameters.bos_mount_path}}'
+    labels:
+      aijob.cce.baidubce.com/create-from-aihcp: "true"
+      aijob.cce.baidubce.com/log-collection: v3
+    autoCreatePVC: true
+    hostNetwork: false
+
+tasks:
+- name: step1-convert
+  taskTemplateName: p4-1-convert
+
+- name: step2-merge
+  taskTemplateName: p4-2-merge
+  dependencies:
+  - step1-convert

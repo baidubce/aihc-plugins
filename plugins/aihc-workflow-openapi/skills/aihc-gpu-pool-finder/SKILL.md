@@ -1,17 +1,17 @@
 ---
 name: aihc-gpu-pool-finder
-description: 按百舸（AIHC）接口规格标识查找有空闲卡的资源池、队列及同池配对 CPU 队列，例如 rtx_rpbzzz6_96g_cgpu；汇总卡数、CPU 和内存余量，用于提交工作流、任务或创建开发机前选池选队列。只读调用公开 OpenAPI，支持北京、苏州等地域。用户提到找资源池、空闲卡、可用卡、卡资源、队列余量、配对 CPU 队列、接口规格或 GPU 资源池时使用。
+description: 按百舸（AIHC）接口规格标识查找有空闲卡的资源池、队列及同池配对 CPU 队列；汇总卡数、CPU 和内存余量，用于提交工作流、任务或创建开发机前选池选队列。只读调用公开 OpenAPI，支持北京、苏州等地域。用户提到找资源池、空闲卡、可用卡、卡资源、队列余量、配对 CPU 队列、接口规格或 GPU 资源池时使用。
 ---
 
 # 按接口规格标识查找资源池与队列
 
 只读，只依赖 Python 3.10+ 标准库。扫描指定地域下 running 状态的自运维（common）和全托管（dedicatedV2）资源池，只调用百舸公开 OpenAPI（`aihc.<地域>.baidubce.com`）的查询接口，不建、不改资源。
 
-所有筛选、报告和回答均使用接口规格标识，例如 `rtx_rpbzzz6_96g_cgpu` 或完整资源名 `baidu.com/rtx_rpbzzz6_96g_cgpu`。不转换、不推断或展示商品名称及对应关系。用户没有提供规格标识时，先列接口返回的可见规格，请用户选定，不代选。
+所有筛选、报告和回答均使用接口规格标识，例如 `<YOUR_GPU_SPEC>` 或完整资源名 `baidu.com/<YOUR_GPU_SPEC>`。不转换、不推断或展示商品名称及对应关系。用户没有提供规格标识时，先省略 `--card` 查询所有可见规格。用于管线或建机时，根据目标池、单节点余量、同池 CPU 队列、算子和挂载约束推荐可行候选；不要求用户抄录能自查的规格，不擅自替换指定规格或分配资源。分数卡调度能力不能从整卡余量推断。
 
 ```bash
-python3 <skill_dir>/scripts/find_gpu_pools.py --region bj --card rtx_rpbzzz6_96g_cgpu --min-free 1
-python3 <skill_dir>/scripts/find_gpu_pools.py --region bj --card rtx_rpbzzz6_96g_cgpu --min-free 1 --include-cpu-queues
+python3 <skill_dir>/scripts/find_gpu_pools.py --region bj --card <YOUR_GPU_SPEC> --min-free 1
+python3 <skill_dir>/scripts/find_gpu_pools.py --region bj --card <YOUR_GPU_SPEC> --min-free 1 --include-cpu-queues
 python3 <skill_dir>/scripts/find_gpu_pools.py --region bj,su --format json
 ```
 

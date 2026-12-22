@@ -545,7 +545,7 @@ def build_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--region", default="bj", help="地域，逗号分隔，如 bj,su（也认 suzhou / 苏州）")
-    parser.add_argument("--card", default="", help="接口规格标识，逗号分隔，如 rtx_rpbzzz6_96g_cgpu；"
+    parser.add_argument("--card", default="", help="接口规格标识，逗号分隔，如 <YOUR_GPU_SPEC>；"
                                                    "可带 baidu.com/ 前缀；省略时列出所有可见规格")
     parser.add_argument("--min-free", type=float, default=0, help="只列空闲卡不少于这个数的资源池与开放队列")
     parser.add_argument("--free-only", action="store_true", help="只列有空闲卡的资源池与开放队列（同 --min-free 1）")

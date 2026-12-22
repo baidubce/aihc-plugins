@@ -13,14 +13,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""北京 AIHC 工作流只读原文查询：对 Describe* 发起签名 GET，输出完整响应 JSON。
+"""北京 AIHC 工作流只读原文查询：对 Describe* 发起签名 GET，向 stdout 输出完整响应 JSON。
 
-用法示例（北京工作流接口默认用 HTTP，需同时给出两个协议参数；用户要求 HTTPS 时不加这两个参数）：
-  python3 describe_raw.py DescribePipeline --param pipelineId=<模板ID> --scheme http --allow-plaintext-http --decode
-  python3 describe_raw.py DescribePipelineRun --param runId=<运行ID> --scheme http --allow-plaintext-http --decode
-凭据只从环境变量 AIHC_AK、AIHC_SK 读取。--decode 会把 manifest / originalManifest 做一次 Base64 解码，
-并把 inputParameters 与节点 inputs / outputs 的 JSON 字符串解析一次；解码一次后仍像 Base64 时写入 _decodeNotes（启发式判断）。
-本脚本尚未经过真实调用验收，行为以代码为准；关键核对可用不加 --decode 的原始输出自行解码比对。
+用法示例（下例为 HTTP 写法，需同时给出两个协议参数；使用 HTTPS 时不加这两个参数）：
+  python3 describe_raw.py DescribePipeline --param pipelineId=<模板ID> \
+    --scheme http --allow-plaintext-http --decode > template_raw.json
+  python3 describe_raw.py DescribePipelineRun --param runId=<运行ID> \
+    --scheme http --allow-plaintext-http --decode > run_raw.json
+凭据只从环境变量 AIHC_AK、AIHC_SK 读取。本脚本仅写 stdout（无 --output 参数），输出为上游原始 JSON（不含 scheme 字段）。
+--decode 会把 manifest / originalManifest 做一次 Base64 解码，并把 inputParameters 与节点 inputs / outputs
+的 JSON 字符串解析一次；解码一次后仍像 Base64 时写入 _decodeNotes（启发式判断）。
 """
 import argparse
 import base64
@@ -241,7 +243,10 @@ def decode_fields(node, notes, path="$"):
                 result[key] = value
                 continue
             if looks_base64(text):
-                notes.append(f"{where}：解码一次后仍是 Base64，说明提交时用了 Base64，模板不可用，需要用 YAML 原文重新提交或重建")
+                notes.append(
+                    f"{where}：解码一次后仍是 Base64，说明提交时用了 Base64，模板不可用，"
+                    "需要用 YAML 原文重新提交或重建"
+                )
             result[key] = text
         elif key in JSON_FIELDS and isinstance(value, str) and value:
             try:
