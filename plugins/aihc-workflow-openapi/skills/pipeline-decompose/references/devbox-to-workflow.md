@@ -58,7 +58,8 @@ ccr-registry.baidubce.com/aihc/aihc-daft-gpu:0.5.4-cu12.9-py3.12-ubuntu22.04
 | 一条公共单步入口，例如 `run_step <步骤> <运行目录>`，联调时由本地脚本依次调用 | `taskTemplates[].spec.command` 调用同一入口，`tasks[].dependencies` 表达依赖。一个作业可合并连续步骤；有跨节点依赖时持久化中间结果 |
 | 通过 Shell 参数、环境变量、挂载访问代码、数据和模型 | 显式配置模板参数、作业环境和 `datasources`，核对作业用户、`PATH` 和目录读写权限。凭据由已授权的运行时方式注入，不写入模板或验证记录 |
 | 本地有模型软链、工作目录或长期运行的 Ray 集群 | 核对软链目标和代码在工作流实际挂载中也可达。跨节点通过 PFS/BOS 中间产物交接，不依赖本地磁盘或上一节点的进程与内存 |
-| 开发机可直接使用 GPU | 核对可提交的目标队列、GPU 规格和 `jobSpec`；若 RayJob 的 Head 无 GPU，让它派发计算到带卡 Worker，并核对所需的 `wget` 探针依赖 |
+| 开发机可直接使用 GPU | 核对可提交的目标队列、GPU 规格和 `jobSpec`；RayJob 的 Head 只能申请 CPU，让它派发计算到带卡 Worker，并核对所需的 `wget` 探针依赖。每个角色的规格还要命中队列资源模板，见[作业规格检查](job-submit-checks.md#队列资源模板) |
+| 开发机用私有 CCR 镜像建机 | 工作流不继承建机时的拉取凭据：每个角色配 `imageConfig`，提交时注入，见[私有镜像凭据](job-submit-checks.md#私有镜像的仓库凭据) |
 
 经用户确认后，用**相同的输入样本和业务参数、不同的输出目录**跑工作流冒烟，核对每个节点的实际资源、执行结果与产物，复核开发机未覆盖的拓扑和调度。保留开发机基线，避免互相覆盖或误读旧产物。在 `workflow-verify-log.md` 记录 `pipelineId`、完整 `runId`、节点结果和产物对照。只有节点与业务产物都符合约定，才算迁移通过；产物不同则按最早出现差异的步骤回查，已有运行故障交给 `workflow-run-recovery`。
 

@@ -88,6 +88,8 @@ description: 从原始需求实现或从已有代码改造百舸（AIHC）数据
 - CPU 步骤：`cpu_queue_id`，worker 按 episode 并发数配置
 - GPU 步骤：`gpu_queue_id`，K8s `Worker` 整卡申请（`worker_gpu=1`），`sharedMemory=64`（图像修复/视频渲染类步骤通常需要较大共享内存）；调试与冒烟期将 `SubmitterBackoffLimit` 设为 `0` 防止入口报错反复重试拖长反馈
 - 按数据量估算每步的 Worker 数与 CPU/GPU 申请量，小样本不按全量申请；连续的小步骤或同卡上的多个 GPU 算子可以合并进同一节点。估算方法见[资源与性能调优](references/performance-tuning.md)
+- 队列可能配置了资源模板：每个角色的 CPU 和内存（带卡时含 GPU 数）要命中模板，否则提交时报 `Resource template mismatch`。模板没有公开查询接口，还会变更；先向用户或资源池管理员要允许的规格，按角色把资源参数化。RayJob 的 Head 只能申请 CPU。见[提交前的作业规格检查](references/job-submit-checks.md)
+- 用私有 CCR 镜像时，每个角色都要配 `imageConfig`（用户名和密码），否则 Pod 一直拉不到镜像；凭据提交时再注入，模板里只留占位符，见同一文档
 
 **方案确认（关键节点）**：把步骤拆分、DAG、每步资源与队列、镜像、挂载、并发度和数据来源整理成方案交给用户，用户明确确认后才进入 Phase 3 建机和开发。执行过程中所有创建或修改资源的操作也要逐项确认，清单见[需要用户确认的关键节点](references/confirmation-gates.md)。
 
@@ -103,7 +105,7 @@ description: 从原始需求实现或从已有代码改造百舸（AIHC）数据
 
 #### 3b. 生成 pipelinetemplate.yaml
 
-将验证过的业务入口映射到 `taskTemplates[].spec.command`，显式传入参数、环境变量和挂载；不要依赖开发机的临时 `export`、本地路径或常驻进程。用 YAML 解析并替换参数后的命令原样验证，检查实际参数与上下游路径；见[命令核验](references/devbox-to-workflow.md#核对作业真正执行的命令)。未完成 3a 的方案只可生成草稿，不算可提交模板。按以下模板规范：
+将验证过的业务入口映射到 `taskTemplates[].spec.command`，显式传入参数、环境变量和挂载；不要依赖开发机的临时 `export`、本地路径或常驻进程。写 `jobSpec` 时按[提交前的作业规格检查](references/job-submit-checks.md)核对队列资源模板和私有镜像凭据。用 YAML 解析并替换参数后的命令原样验证，检查实际参数与上下游路径；见[命令核验](references/devbox-to-workflow.md#核对作业真正执行的命令)。未完成 3a 的方案只可生成草稿，不算可提交模板。按以下模板规范：
 
 ```yaml
 version: v1
@@ -286,6 +288,9 @@ python3 $SCRIPT DeletePipelineRun --run-id <完整runId> --confirm <fp> --scheme
 | RayJob `spec.command` 直接裸跑单机 GPU 脚本 | `Head` 无 GPU 报 `CUDA is not available`，或猜错启动脚本名失败 | 先核实镜像真实入口；单机 CLI 用 `@ray.remote(num_gpus=1)` 派发到 `Worker` |
 | PFS 占位符未替换就提交 | step `CreateFailed`（`jobId` 为空无容器日志） | 替换全部占位符，提前确认同地域 RUNNING 态 PFS 实例并查 `describe_raw.py` 的 `failureEvents` |
 | step 间直读原始数据 | 某些 GPU step 吃原始数据，不是上一步输出 | 这类 step 数据依赖上可与前置 CPU step 并行启动 |
+| 角色规格不在队列资源模板内 | 节点 `CreateFailed`、无 `jobId`，`failureEvents` 为 `Resource template mismatch for queue <队列>, role <角色>`；同一规格以前成功过也可能被拒 | 只调整报错里那个角色的 CPU / 内存，向管理员给的或该队列最近被接受的规格靠拢，经确认后重提；原样重试无效。见[作业规格检查](references/job-submit-checks.md#队列资源模板) |
+| RayJob Head 申请了 GPU | `RayJob Head 节点不支持设置 GPU 资源` | GPU 只申请在 Worker 上，Head 只申请 CPU；不照抄旧模板里 Head 带卡的写法 |
+| 私有镜像没配 `imageConfig` | 节点 `running` 有 `jobId`，但 Pod 事件是 `ErrImagePull` / `ImagePullBackOff`，作业一直挂着 | Head 和 Worker 都配 `imageConfig`，提交时从私有文件注入 CCR 临时密码；已挂住的运行用 `StopPipelineRun` 停掉。见[私有镜像凭据](references/job-submit-checks.md#私有镜像的仓库凭据) |
 | 预览指纹的协议/内容绑定 | 改了 body 或切换 HTTP/HTTPS 后旧 `fingerprint` 被拒 | `fingerprint` 绑定方法、协议与 body 内容；任一变化须用同参数重新预览 |
 
 ---
