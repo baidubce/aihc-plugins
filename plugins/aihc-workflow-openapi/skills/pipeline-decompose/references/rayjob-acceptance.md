@@ -4,11 +4,12 @@
 
 ## 1. 从运行记录定位作业
 
-用同插件 [workflow-openapi](../../workflow-openapi/SKILL.md) 的 `DescribePipelineRunNodes` 查询完整 `runId`（如只有短前缀，先从运行列表核对完整 ID）。协议按该 Skill 处理：优先 HTTPS，HTTPS 返回 404 并经用户确认后才改用 HTTP。下面是 HTTP 写法的示例，使用 HTTPS 时去掉 `--scheme http --allow-plaintext-http`。
+用同插件 [workflow-openapi](../../workflow-openapi/SKILL.md) 的 `DescribePipelineRunNodes` 查询完整 `runId`（如只有短前缀，先从运行列表核对完整 ID）。以下命令使用 HTTPS，工作流节点、Pod 和日志都查同一地域。
 
 ```bash
+REGION=su  # 替换为运行所在地域
 python3 '<同插件 workflow-openapi 目录>/scripts/workflow_api.py' DescribePipelineRunNodes \
-  --run-id '<完整 runId>' --scheme http --allow-plaintext-http
+  --run-id '<完整 runId>' --region "$REGION"
 ```
 
 逐个记录 `nodeId`、节点名、`status`、`jobType`、`jobId`、`queueId`、`resourcePoolId`，只把确认使用训练作业接口的节点交给后续步骤。
@@ -27,9 +28,9 @@ python3 '<同插件 workflow-openapi 目录>/scripts/workflow_api.py' DescribePi
 
 ```bash
 API='<同插件 aihc-devbox 目录>/scripts/aihc_api.py'
-python3 "$API" call DescribePipelineRunNodePods --region bj --method GET \
+python3 "$API" call DescribePipelineRunNodePods --region "$REGION" --method GET \
   --param 'runId=<完整 runId>' --param 'nodeName=<节点 name>'
-python3 "$API" call DescribePipelineRunNodePodLogs --region bj --method POST --param 'runId=<完整 runId>' \
+python3 "$API" call DescribePipelineRunNodePodLogs --region "$REGION" --method POST --param 'runId=<完整 runId>' \
   --body '{"nodeName":"<节点 name>","podName":"<Pod name>","maxLines":100}'
 ```
 
@@ -80,7 +81,7 @@ RUN_EVIDENCE=$(mktemp -d)  # 本机私有临时目录；不要建在仓库或共
 | [DescribeJobEvents](https://cloud.baidu.com/doc/AIHC/s/fmayvjaeq) | 可选 `startTime`/`endTime`（Unix 时间戳） | `events[]`（`type`、`reason`、`message`、`count`、`firstTimestamp`、`lastTimestamp`）：作业级调度、创建、终止等事件 |
 | [DescribePodEvents](https://cloud.baidu.com/doc/AIHC/s/mmayvm8tb) | `podName`；可选 `startTime`/`endTime` | 单个 Pod 的拉镜像、挂载、OOM、驱逐等事件，`podName` 取第 2 节的 Pod 列表 |
 | [DescribeJobNodes](https://cloud.baidu.com/doc/AIHC/s/2mayvq994) | 无 | `nodes[]`：作业所在的 K8s 节点；作业结束后可能为空 |
-| [DescribeJobMetrics](https://cloud.baidu.com/doc/AIHC/s/4mayvot8u) | `metricType`（如 `GpuUsage`、`GpuMemoryUsage`、`CpuUsage`、`MemoryUsage`）；可选 `startTime`/`endTime`、`timeStep` | `metrics[]`：资源使用率曲线；默认取作业启动到结束（或当前），没有采到数据时为空 |
+| [DescribeJobMetrics](https://cloud.baidu.com/doc/AIHC/s/4mayvot8u) | `metricType`（如 `GpuUsage`、`GpuMemoryUsage`、`CpuUsage`、`MemoryUsage`）；`startTime`/`endTime`（字符串形式的 Unix 秒）、`timeStep`（秒，如 `"15"`） | `metrics[]`：按 Pod 的使用率曲线，值是相对该 Pod 申请量的百分比。已结束的作业不带 `timeStep` 时返回空；整份运行的调优报告用 [`tune_resources.py`](performance-tuning.md#跑通后按观测调整) |
 
 ```bash
 (umask 077; python3 "$API" call DescribePodEvents --region "$REGION" --method POST \

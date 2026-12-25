@@ -1,4 +1,4 @@
-# 工作流接口契约（北京地域）
+# 工作流接口契约
 
 ## 0. 官方 API 文档
 
@@ -6,7 +6,7 @@
 
 ## 1. 入口、协议与鉴权
 
-- **入口**：`aihc.bj.baidubce.com` 根路径 `/?action=<Action>`，Action 在 query 中，**无资源路径**。
+- **入口**：`aihc.<地域>.baidubce.com` 根路径 `/?action=<Action>`（北京为 `aihc.bj.baidubce.com`），Action 在 query 中，**无资源路径**。随附脚本默认北京，其他地域加 `--region <地域>`；签名里的 `host` 要与实际入口一致。
 - **方法**：`Describe*` 用 GET；`Create*`、`Update*`、`Stop*`、`Retry*`、`Delete*`（含更新模板、删除运行）全部用 POST，不用 PUT/DELETE。
 - **请求头**：
   - `Version: v2`
@@ -15,7 +15,7 @@
   - 有请求体时加 `Content-Type: application/json`
 - **凭据**：仅通过环境变量 `AIHC_AK`、`AIHC_SK` 成对注入（密钥管理器或不回显 `read`），不写进代码、历史、日志或 manifest。SK 只在本地参与签名。
 
-### 协议口径（仅限北京这组工作流接口）
+### 工作流接口协议
 
 - **现状**：11 个接口均支持签名调用；协议以[官方 API 文档](https://cloud.baidu.com/doc/AIHC/s/1mtmdsxbe)为准：建议优先使用 HTTPS；HTTPS 返回 `404 ResourceNotFound` 时，经用户确认后可改用 HTTP，不自动切换。切勿断言“北京只开放 HTTP”或“不支持 HTTPS”。
 - **改用 HTTP 时**：随附脚本默认 HTTPS 且不自动降级，走 HTTP 时每条命令（含预览与 `--confirm`）须同时带 `--scheme http --allow-plaintext-http`。
@@ -23,7 +23,7 @@
   - 只给 `--allow-plaintext-http`：不报错，仍按 HTTPS 发出。
 - **用户要求 HTTPS**：脚本不带协议参数，先发一条只读探针；返回 200 后整次操作统一用 HTTPS；返回 `404 ResourceNotFound` 时告知“HTTPS 入口此刻不可用”，由用户决定，**不得自动改用 HTTP**。同一次写操作不混用协议。
 - **首次 HTTP 明文告知**（必须写出）：明文 HTTP 传输；SK 本地签名不发送；随附脚本将 HTTP 签名有效期设为 60 秒（此为脚本实现选择，非服务端强制限制）；请求体与响应在链路上可见，manifest 不放密钥。
-- **其他地域**：未实测前默认 HTTPS，获授权后显式切换 HTTP；随附脚本固定北京域名，不可用于其他地域。
+- **其他地域**：随附脚本加 `--region <地域>` 请求 `aihc.<地域>.baidubce.com`，默认 HTTPS。先用 `DescribePipelines --region <地域> --page-number 1 --page-size 1` 确认入口可用，各地域验证范围见[地域](../SKILL.md#地域)。需要 HTTP 时获授权后显式切换。
 
 ## 2. `bce-auth-v1` 签名步骤
 
@@ -92,7 +92,7 @@
 
 - **`scripts/workflow_api.py`**：覆盖 11 个 Action。写操作先不带 `--confirm` 预览（退出码 2，不读凭据不联网），打开 body 核对取值并经用户逐项明确同意后，用完全相同参数加 `--confirm <fingerprint>` 只执行一次。输出仅投影标量与 `hasFailureEvents`，不含 `manifest`/`failureEvents` 原文。
   - **退出码**：`0` 成功；`2` 预览（含 `"preview": true`）或 argparse 参数错误；`1①` 本地校验/JSON 语法或非 UTF-8 编码错误（`ValueError` 原文，请求未发）；`1②` 服务端非 2xx（`HTTP <码> code=<码> requestId=<ID>`）；`1③` 文件或传输错误（传输超时/中断时写结果未知）；`1④` 服务端已返 2xx 但响应校验失败或 `body.code` 非成功码（stderr 仍可能带 `HTTP 200 code=...`，**写操作可能已生效，严禁重发 `--confirm`**，先只读核实）。
-- **`scripts/describe_raw.py`**：只读原文查询，支持 5 个 `Describe*`。全部参数：`action`、`--param KEY=VALUE`（可重复）、`--scheme`、`--allow-plaintext-http`、`--decode`（解码 Base64 与 JSON，二次编码提示写入 `_decodeNotes`）。**仅写 stdout、无 `--output` 参数**（落盘用 `> file.json`）；输出为原始响应，**无 `scheme` 字段**，须凭命令行核对协议。
+- **`scripts/describe_raw.py`**：只读原文查询，支持 5 个 `Describe*`。全部参数：`action`、`--param KEY=VALUE`（可重复）、`--region`（默认 `bj`）、`--scheme`、`--allow-plaintext-http`、`--decode`（解码 Base64 与 JSON，二次编码提示写入 `_decodeNotes`）。**仅写 stdout、无 `--output` 参数**（落盘用 `> file.json`）；输出为原始响应，**无 `scheme` 字段**，须凭命令行核对协议。
 - **模板资产**：最小连通模板 `templates/pipeline-cpu-smoke.yaml`；官方模板速查 `references/official-templates.md` 与 3 份脱敏官方模板 `templates/official-p1-visual-clean.yaml`、`templates/official-p5-unify-merge.yaml`、`templates/official-p6-cpu-gpu-split.yaml`（均含 `autoCreatePVC: true`，清理后 PVC 残留未验证，使用前告知用户）。
 
 ## 8. 写前确认与未知结果核实

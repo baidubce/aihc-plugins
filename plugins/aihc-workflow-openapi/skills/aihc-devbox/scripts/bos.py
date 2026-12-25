@@ -13,12 +13,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""BOS 只读查询：列出当前 AK/SK 所属账号的 Bucket、确认 Bucket 地域与访问权限、按前缀列举对象。
+"""BOS 查询与建桶：列出当前 AK/SK 所属账号的 Bucket、确认 Bucket 地域与访问权限、按前缀列举对象、
+汇总并抽查结果文件，以及为工作流中间产物新建一个空 Bucket。
 
-复用 aihc_api 的 bce-auth-v1 签名与凭证读取顺序，只发 GET / HEAD 请求，不创建、修改或删除任何 BOS 资源。
+复用 aihc_api 的 bce-auth-v1 签名与凭证读取顺序。buckets / head / ls / peek 只发 GET / HEAD 请求；
+create 先预览，带上预览给出的 --confirm 指纹后才发 PutBucket，不修改或删除已有资源。
 输出去掉 owner 信息，32 位十六进制标识按 aihc_api 规则打码。
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -200,6 +203,181 @@ def cmd_ls(args: argparse.Namespace) -> dict:
             "contents": contents, "commonPrefixes": prefixes, "mount": mount_hint(args)}
 
 
+def create_fingerprint(bucket: str, region: str) -> str:
+    """计算建桶预览指纹，绑定桶名和地域。
+
+    Args:
+        bucket: Bucket 名
+        region: 地域缩写
+
+    Returns:
+        16 位十六进制指纹
+    """
+    return hashlib.sha256(f"PutBucket\n{region}\n{bucket}".encode()).hexdigest()[:16]
+
+
+def cmd_create(args: argparse.Namespace) -> dict:
+    """新建空 Bucket：未带 --confirm 时只预览，带上匹配的指纹才调 PutBucket，随后回读地域。
+
+    Args:
+        args: 命令行参数，使用 bucket、region、confirm
+
+    Returns:
+        输出字典；preview 为 True 时未发写请求
+    """
+    fp = create_fingerprint(args.bucket, args.region)
+    host = endpoint(args.region, args.bucket)
+    code, _ = aihc_api.bce("HEAD", host, "/")
+    if code != 404:
+        notes = {200: "bucket already exists and this identity can access it; reuse it instead of creating",
+                 403: "bucket name is taken (by another account, or in another region); choose another name"}
+        return {"ok": False, "bucket": args.bucket, "region": args.region, "http": code,
+                "note": notes.get(code, "unexpected HeadBucket status; not creating")}
+    out = {"bucket": args.bucket, "region": args.region,
+           "mount": {"sourcePath": args.bucket,
+                     "note": "mount the bucket root; a prefix must already contain objects before it can be mounted"}}
+    if args.confirm != fp:
+        return {**out, "ok": False, "preview": True, "fingerprint": fp,
+                "note": "creates an empty private bucket in the account; empty buckets incur no storage charge. "
+                        "Re-run with --confirm <fingerprint> after the user approves"}
+    code, obj = aihc_api.bce("PUT", host, "/", body={})
+    if code != 200:
+        note = "name already taken" if code == 409 else "PutBucket failed; check the result with head before retrying"
+        return {**out, "ok": False, "http": code, "error": obj, "note": note}
+    region, source = bucket_location(args.bucket)
+    return {**out, "ok": region == args.region, "http": code, "created": True,
+            "readBackRegion": region, "regionSource": source}
+
+
+TEXT_EXT = (".jsonl", ".json", ".csv", ".tsv", ".txt", ".md", ".log", ".yaml", ".yml")
+MAGIC = ((b"PAR1", 0, "parquet"), (b"ftyp", 4, "mp4/mov"), (b"\x89PNG", 0, "png"), (b"\xff\xd8\xff", 0, "jpeg"),
+         (b"ustar", 257, "tar"), (b"PK\x03\x04", 0, "zip"), (b"\x1f\x8b", 0, "gzip"), (b"\x89HDF", 0, "hdf5"),
+         (b"\x93NUMPY", 0, "npy"), (b"RIFF", 0, "riff(wav/avi/webp)"))
+
+
+def ext_of(key: str) -> str:
+    """取对象键的扩展名（小写），没有时返回空串。
+
+    Args:
+        key: 对象键
+
+    Returns:
+        扩展名，如 .jsonl
+    """
+    name = key.rsplit("/", 1)[-1]
+    return "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def sniff(head: bytes, key: str) -> str:
+    """按文件头和扩展名判断文件类型。
+
+    Args:
+        head: 文件开头的字节
+        key: 对象键
+
+    Returns:
+        类型说明，如 parquet、mp4/mov、text
+    """
+    for magic, offset, kind in MAGIC:
+        if head[offset:offset + len(magic)] == magic:
+            return kind
+    if ext_of(key) in TEXT_EXT:
+        return "text"
+    try:
+        head[:4096].decode("utf-8")
+        return "text"
+    except UnicodeDecodeError:
+        return "binary"
+
+
+def preview_text(key: str, head: bytes, lines: int) -> dict:
+    """解析文本文件开头：前几行，JSONL 第一行的字段，JSON 的顶层键。
+
+    Args:
+        key: 对象键
+        head: 文件开头的字节
+        lines: 最多显示几行
+
+    Returns:
+        预览字典
+    """
+    text = head.decode("utf-8", errors="replace")
+    rows = text.splitlines()
+    out = {"lines": [r[:300] for r in rows[:lines]]}
+    if ext_of(key) == ".jsonl" and rows:
+        try:
+            first = json.loads(rows[0])
+            out["firstRowKeys"] = sorted(first)[:50] if isinstance(first, dict) else type(first).__name__
+        except json.JSONDecodeError:
+            out["firstRowKeys"] = "first line is not valid JSON"
+    elif ext_of(key) == ".json":
+        try:
+            obj = json.loads(text)
+            out["topLevel"] = sorted(obj)[:50] if isinstance(obj, dict) else f"{type(obj).__name__}[{len(obj)}]"
+        except json.JSONDecodeError:
+            out["topLevel"] = "not fully loaded or not valid JSON"
+    return out
+
+
+def cmd_peek(args: argparse.Namespace) -> dict:
+    """汇总一个输出前缀下的结果文件并抽查内容：文件数、总大小、按扩展名统计，再读取几个文件的开头。
+
+    只发 GET 请求；每个文件只读前 --max-bytes 字节，整份读完时才给出 sha256。
+
+    Args:
+        args: 命令行参数，使用 bucket、prefix、key、region、max_files、max_bytes、lines、max_keys
+
+    Returns:
+        输出字典
+    """
+    region, source = resolve_region(args.bucket, args.region)
+    if not region:
+        return {"ok": False, "bucket": args.bucket, "region": None, "regionSource": source}
+    host = endpoint(region, args.bucket)
+    contents, marker, complete = [], "", False
+    for _ in range(10):
+        query = {"maxKeys": 1000, "prefix": args.prefix, **({"marker": marker} if marker else {})}
+        code, obj = aihc_api.bce("GET", host, "/", query)
+        if code != 200 or not isinstance(obj, dict):
+            return {"ok": False, "bucket": args.bucket, "region": region, "http": code, "error": obj}
+        contents += [c for c in obj.get("contents") or [] if not c.get("key", "").endswith("/")]
+        marker = obj.get("nextMarker")
+        if not obj.get("isTruncated") or len(contents) >= args.max_keys:
+            complete = not obj.get("isTruncated")
+            break
+    by_ext = {}
+    for c in contents:
+        row = by_ext.setdefault(ext_of(c["key"]) or "(none)", {"files": 0, "bytes": 0})
+        row["files"] += 1
+        row["bytes"] += int(c.get("size") or 0)
+    if args.key:
+        targets = [c for c in contents if c["key"] == args.key] or [{"key": args.key, "size": None}]
+    else:
+        ordered = sorted(contents, key=lambda c: (ext_of(c["key"]) not in TEXT_EXT, c["key"]))
+        targets = ordered[:args.max_files]
+    samples = []
+    for c in targets:
+        code, raw, _ = aihc_api.bce_raw("GET", host, "/" + c["key"],
+                                        extra_headers={"range": f"bytes=0-{args.max_bytes - 1}"})
+        if code not in (200, 206):
+            samples.append({"key": c["key"], "http": code, "error": raw[:200].decode("utf-8", errors="replace")})
+            continue
+        size = c.get("size")
+        whole = size is not None and len(raw) >= int(size)
+        sample = {"key": c["key"], "size": size, "type": sniff(raw, c["key"]), "readBytes": len(raw),
+                  "sha256": hashlib.sha256(raw).hexdigest() if whole else None}
+        if sample["type"] == "text":
+            sample.update(preview_text(c["key"], raw, args.lines))
+            if whole and ext_of(c["key"]) in (".jsonl", ".csv", ".tsv", ".txt", ".log"):
+                sample["lineCount"] = raw.count(b"\n") + (0 if raw.endswith(b"\n") or not raw else 1)
+        samples.append(sample)
+    return {"ok": True, "bucket": args.bucket, "region": region, "prefix": args.prefix,
+            "files": len(contents), "bytes": sum(int(c.get("size") or 0) for c in contents),
+            "complete": complete, "byExtension": by_ext, "samples": samples,
+            "note": "samples read only the first --max-bytes of each file; sha256 and lineCount are given "
+                    "only when the whole file was read"}
+
+
 def mount_hint(args: argparse.Namespace) -> dict:
     """给出可填入开发机 spec 或工作流 datasources 的 BOS sourcePath。
 
@@ -240,6 +418,21 @@ def build_parser() -> argparse.ArgumentParser:
     lp.add_argument("--marker", default="", help="从该键之后开始列举（上次输出的 nextMarker）")
     lp.add_argument("--region", choices=REGIONS, help="已知地域；缺省时自动查找")
     lp.set_defaults(fn=cmd_ls)
+    pp = sub.add_parser("peek", help="汇总输出前缀下的结果文件并抽查内容（只读）")
+    pp.add_argument("bucket", type=check_bucket)
+    pp.add_argument("--prefix", required=True, help="输出目录对应的对象键前缀，如 project/runs/run-01/")
+    pp.add_argument("--key", default="", help="只看这一个对象")
+    pp.add_argument("--max-files", type=int, default=5, help="抽查几个文件，默认 5（文本文件优先）")
+    pp.add_argument("--max-bytes", type=int, default=65536, help="每个文件最多读多少字节，默认 64 KiB")
+    pp.add_argument("--lines", type=int, default=5, help="文本文件显示前几行，默认 5")
+    pp.add_argument("--max-keys", type=int, default=5000, help="最多统计多少个对象，默认 5000")
+    pp.add_argument("--region", choices=REGIONS, help="已知地域；缺省时自动查找")
+    pp.set_defaults(fn=cmd_peek)
+    cp = sub.add_parser("create", help="PutBucket：新建空 Bucket（先预览，确认后执行）")
+    cp.add_argument("bucket", type=check_bucket)
+    cp.add_argument("--region", choices=REGIONS, required=True, help="Bucket 地域；挂载时须与工作流或开发机同地域")
+    cp.add_argument("--confirm", default="", help="预览输出的 fingerprint")
+    cp.set_defaults(fn=cmd_create)
     return ap
 
 
@@ -247,7 +440,7 @@ def main() -> int:
     """命令行主入口。
 
     Returns:
-        退出码（0 成功，1 查询失败或无权访问）
+        退出码（0 成功，1 查询失败或无权访问，2 仅预览未执行）
     """
     parser = build_parser()
     args = parser.parse_args()
@@ -255,6 +448,8 @@ def main() -> int:
         parser.error("--prefix is an object key prefix inside the bucket, not a URL or container path")
     result = args.fn(args)
     print(aihc_api.redact(json.dumps(result, ensure_ascii=False)))
+    if result.get("preview"):
+        return 2
     return 0 if result.get("ok") else 1
 
 

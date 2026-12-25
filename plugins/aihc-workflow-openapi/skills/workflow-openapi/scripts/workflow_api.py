@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""北京 AIHC 工作流 OpenAPI。用 --help 或 ACTION --help 查看该操作的入参。"""
+"""AIHC 工作流 OpenAPI。默认北京地域，其他地域用 --region 指定；用 --help 或 ACTION --help 查看该操作的入参。"""
 import argparse
 import base64
 import binascii
@@ -29,7 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-HOST = "aihc.bj.baidubce.com"
+REGIONS = ("bj", "gz", "su", "bd", "yq", "cd", "hkg", "fwh")
+HOST_TEMPLATE = "aihc.{region}.baidubce.com"
 MAX_RESPONSE = 32 * 1024 * 1024
 PreparedRequest = namedtuple("PreparedRequest", "method query data body")
 PAGING = ("pageNumber", "pageSize")
@@ -88,6 +89,8 @@ def parse_args():
     commands = parser.add_subparsers(dest="action", required=True)
     for action, (query, required, fields, required_fields) in ACTIONS.items():
         command = commands.add_parser(action, allow_abbrev=False)
+        command.add_argument("--region", choices=REGIONS, default="bj",
+                             help="地域缩写，默认 bj（北京）；工作流、资源池和队列都要在同一地域")
         command.add_argument("--scheme", choices=("https", "http"), default="https",
                              help="传输协议，默认 HTTPS，不自动降级")
         command.add_argument("--allow-plaintext-http", action="store_true",
@@ -223,12 +226,29 @@ def validate_transport(scheme, allow_plaintext_http=False):
         ValueError: 协议未知或明文 HTTP 缺少许可。
     """
     if scheme not in ("https", "http"):
-        raise ValueError("只允许固定北京入口的 https 或 http")
+        raise ValueError("只允许 https 或 http")
     if scheme == "http" and not allow_plaintext_http:
         raise ValueError("HTTP 会明文传输签名；获授权后须同时给 --allow-plaintext-http")
 
 
-def signature(ak, sk, method, query, timestamp, expire=1800):
+def host_of(region):
+    """按地域拼出工作流接口域名。
+
+    Args:
+        region: 地域缩写。
+
+    Returns:
+        str: 接口域名。
+
+    Raises:
+        ValueError: 地域不在已知列表中。
+    """
+    if region not in REGIONS:
+        raise ValueError(f"未知地域 {region}，可选：{', '.join(REGIONS)}")
+    return HOST_TEMPLATE.format(region=region)
+
+
+def signature(ak, sk, method, query, timestamp, expire=1800, host=None):
     """使用 BCE auth-v1 签署固定根路径、query、host 和 UTC 时间。
 
     Args:
@@ -238,13 +258,15 @@ def signature(ak, sk, method, query, timestamp, expire=1800):
         query: 已规范编码的查询串。
         timestamp: UTC 时间头的值。
         expire: 签名有效秒数；明文 HTTP 使用 60 秒。
+        host: 接口域名，缺省为北京。
 
     Returns:
         str: Authorization 头。
     """
+    host = host or host_of("bj")
     prefix = f"bce-auth-v1/{ak}/{timestamp}/{expire}"
     signing_key = hmac.new(sk.encode(), prefix.encode(), hashlib.sha256).hexdigest().encode()
-    canonical = f"{method}\n/\n{query}\nhost:{HOST}\nx-bce-date:{quote(timestamp, safe='')}"
+    canonical = f"{method}\n/\n{query}\nhost:{host}\nx-bce-date:{quote(timestamp, safe='')}"
     digest = hmac.new(signing_key, canonical.encode(), hashlib.sha256).hexdigest()
     return f"{prefix}/host;x-bce-date/{digest}"
 
@@ -262,8 +284,8 @@ def safe_token(value):
     return text if re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", text) else "unknown"
 
 
-def call(method, query, data, scheme="https", allow_plaintext_http=False):
-    """向固定北京入口单次发送，不跟随重定向，响应只在内存处理。
+def call(method, query, data, scheme="https", allow_plaintext_http=False, region="bj"):
+    """向指定地域的工作流入口单次发送，不跟随重定向，响应只在内存处理。
 
     Args:
         method: HTTP 方法。
@@ -271,6 +293,7 @@ def call(method, query, data, scheme="https", allow_plaintext_http=False):
         data: 请求体字节或 None。
         scheme: 传输协议，默认 https。
         allow_plaintext_http: 操作人已明确允许本次明文 HTTP。
+        region: 地域缩写，默认 bj。
 
     Returns:
         tuple: HTTP 状态、请求 ID 和响应对象。
@@ -281,17 +304,18 @@ def call(method, query, data, scheme="https", allow_plaintext_http=False):
         OSError: 传输失败。
     """
     validate_transport(scheme, allow_plaintext_http)
+    host = host_of(region)
     ak, sk = os.getenv("AIHC_AK"), os.getenv("AIHC_SK")
     if not ak or not sk:
         raise ValueError("请从受信密钥管理器成对注入 AIHC_AK、AIHC_SK")
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     expiry = 60 if scheme == "http" else 1800
-    headers = {"Host": HOST, "Version": "v2", "x-bce-date": timestamp,
-               "Authorization": signature(ak, sk, method, query, timestamp, expire=expiry)}
+    headers = {"Host": host, "Version": "v2", "x-bce-date": timestamp,
+               "Authorization": signature(ak, sk, method, query, timestamp, expire=expiry, host=host)}
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
     connection_type = http.client.HTTPConnection if scheme == "http" else http.client.HTTPSConnection
-    conn = connection_type(HOST, timeout=30)
+    conn = connection_type(host, timeout=30)
     try:
         conn.request(method, "/?" + query, body=data, headers=headers)
         response = conn.getresponse()
@@ -421,21 +445,22 @@ def main():
     method, query, data, submitted = prepare(args)
     if method == "POST":
         data_hash = hashlib.sha256(data or b"").hexdigest()
-        fingerprint = hashlib.sha256(f"{method}\n{args.scheme}\n{HOST}\n{query}\n{data_hash}".encode()).hexdigest()
+        preview = f"{method}\n{args.scheme}\n{host_of(args.region)}\n{query}\n{data_hash}"
+        fingerprint = hashlib.sha256(preview.encode()).hexdigest()
         if getattr(args, "confirm", None) != fingerprint:
             target = getattr(args, "runId", None) or getattr(args, "pipelineId", None)
             target = target or submitted.get("pipelineId") or submitted.get("name")
-            print(json.dumps({"preview": True, "action": args.action, "region": "bj", "scheme": args.scheme,
+            print(json.dumps({"preview": True, "action": args.action, "region": args.region, "scheme": args.scheme,
                               "target": target, "bodyFields": sorted(submitted), "fingerprint": fingerprint},
                              ensure_ascii=False))
             return 2
     status, request_id, result = call(method, query, data, scheme=args.scheme,
-                                    allow_plaintext_http=args.allow_plaintext_http)
+                                    allow_plaintext_http=args.allow_plaintext_http, region=args.region)
     try:
         view = project(args, submitted, result)
     except ApiError as exc:
         raise ApiError(f"{exc}，HTTP {status} requestId={request_id}") from exc
-    print(json.dumps({"action": args.action, "region": "bj", "scheme": args.scheme, "httpStatus": status,
+    print(json.dumps({"action": args.action, "region": args.region, "scheme": args.scheme, "httpStatus": status,
                       "requestId": request_id, **view}, ensure_ascii=False))
     return 0
 

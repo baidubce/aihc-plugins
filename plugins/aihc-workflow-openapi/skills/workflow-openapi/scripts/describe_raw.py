@@ -13,13 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""北京 AIHC 工作流只读原文查询：对 Describe* 发起签名 GET，向 stdout 输出完整响应 JSON。
+"""AIHC 工作流只读原文查询：对 Describe* 发起签名 GET，向 stdout 输出完整响应 JSON。默认北京地域，其他地域用 --region 指定。
 
-用法示例（下例为 HTTP 写法，需同时给出两个协议参数；使用 HTTPS 时不加这两个参数）：
+用法示例（默认 HTTPS；经确认改用明文 HTTP 时同时给出 --scheme http --allow-plaintext-http）：
   python3 describe_raw.py DescribePipeline --param pipelineId=<模板ID> \
-    --scheme http --allow-plaintext-http --decode > template_raw.json
-  python3 describe_raw.py DescribePipelineRun --param runId=<运行ID> \
-    --scheme http --allow-plaintext-http --decode > run_raw.json
+    --decode > template_raw.json
+  python3 describe_raw.py DescribePipelineRun --param runId=<运行ID> --region su \
+    --decode > run_raw.json
 凭据只从环境变量 AIHC_AK、AIHC_SK 读取。本脚本仅写 stdout（无 --output 参数），输出为上游原始 JSON（不含 scheme 字段）。
 --decode 会把 manifest / originalManifest 做一次 Base64 解码，并把 inputParameters 与节点 inputs / outputs
 的 JSON 字符串解析一次；解码一次后仍像 Base64 时写入 _decodeNotes（启发式判断）。
@@ -37,7 +37,8 @@ import sys
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-HOST = "aihc.bj.baidubce.com"
+REGIONS = ("bj", "gz", "su", "bd", "yq", "cd", "hkg", "fwh")
+HOST_TEMPLATE = "aihc.{region}.baidubce.com"
 MAX_RESPONSE = 32 * 1024 * 1024
 PAGING = ("pageNumber", "pageSize")
 ACTIONS = {
@@ -66,13 +67,15 @@ def parse_args():
     """解析命令行参数。
 
     Returns:
-        argparse.Namespace: 操作名、query 参数、协议与解码选项。
+        argparse.Namespace: 操作名、query 参数、地域、协议与解码选项。
     """
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=sorted(ACTIONS), help="只读操作名")
     parser.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
                         help="query 参数，可重复给出")
+    parser.add_argument("--region", choices=REGIONS, default="bj",
+                        help="地域缩写，默认 bj（北京）")
     parser.add_argument("--scheme", choices=("https", "http"), default="https",
                         help="传输协议，默认 HTTPS，不自动降级")
     parser.add_argument("--allow-plaintext-http", action="store_true",
@@ -115,7 +118,7 @@ def build_query(action, params):
     return "&".join(sorted(f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in query.items()))
 
 
-def signature(ak, sk, method, query, timestamp, expire):
+def signature(ak, sk, method, query, timestamp, expire, host):
     """使用 BCE auth-v1 签署固定根路径、query、host 和 UTC 时间。
 
     Args:
@@ -125,13 +128,14 @@ def signature(ak, sk, method, query, timestamp, expire):
         query: 规范化查询串。
         timestamp: x-bce-date 的值。
         expire: 签名有效秒数。
+        host: 接口域名。
 
     Returns:
         str: Authorization 头。
     """
     prefix = f"bce-auth-v1/{ak}/{timestamp}/{expire}"
     signing_key = hmac.new(sk.encode(), prefix.encode(), hashlib.sha256).hexdigest().encode()
-    canonical = f"{method}\n/\n{query}\nhost:{HOST}\nx-bce-date:{quote(timestamp, safe='')}"
+    canonical = f"{method}\n/\n{query}\nhost:{host}\nx-bce-date:{quote(timestamp, safe='')}"
     digest = hmac.new(signing_key, canonical.encode(), hashlib.sha256).hexdigest()
     return f"{prefix}/host;x-bce-date/{digest}"
 
@@ -149,13 +153,14 @@ def safe_token(value):
     return text if re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", text) else "unknown"
 
 
-def fetch(query, scheme, allow_plaintext_http):
-    """向固定北京入口发送一次签名 GET。
+def fetch(query, scheme, allow_plaintext_http, region="bj"):
+    """向指定地域的工作流入口发送一次签名 GET。
 
     Args:
         query: 规范化查询串。
         scheme: https 或 http。
         allow_plaintext_http: 是否已获准使用明文 HTTP。
+        region: 地域缩写，默认 bj。
 
     Returns:
         dict: 响应 JSON 对象。
@@ -170,12 +175,15 @@ def fetch(query, scheme, allow_plaintext_http):
     ak, sk = os.getenv("AIHC_AK"), os.getenv("AIHC_SK")
     if not ak or not sk:
         raise ValueError("请从受信密钥管理器成对注入 AIHC_AK、AIHC_SK")
+    if region not in REGIONS:
+        raise ValueError(f"未知地域 {region}，可选：{', '.join(REGIONS)}")
+    host = HOST_TEMPLATE.format(region=region)
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     expire = 60 if scheme == "http" else 1800
-    headers = {"Host": HOST, "Version": "v2", "x-bce-date": timestamp,
-               "Authorization": signature(ak, sk, "GET", query, timestamp, expire)}
+    headers = {"Host": host, "Version": "v2", "x-bce-date": timestamp,
+               "Authorization": signature(ak, sk, "GET", query, timestamp, expire, host)}
     connection_type = http.client.HTTPConnection if scheme == "http" else http.client.HTTPSConnection
-    conn = connection_type(HOST, timeout=30)
+    conn = connection_type(host, timeout=30)
     try:
         conn.request("GET", "/?" + query, headers=headers)
         response = conn.getresponse()
@@ -267,7 +275,7 @@ def main():
     """
     args = parse_args()
     query = build_query(args.action, args.param)
-    body = fetch(query, args.scheme, args.allow_plaintext_http)
+    body = fetch(query, args.scheme, args.allow_plaintext_http, args.region)
     if args.decode:
         notes = []
         body = decode_fields(body, notes)

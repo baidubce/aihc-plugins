@@ -74,7 +74,7 @@ description: 工作流运行失败后的归因分类、有界恢复与成功运�
 - 失败原因只在原始回读里；投影入口只给"有没有失败事件"，不给原文。
 - 解码只做一次：回读内容可能带一层编码，解码一次即可，重复解码会得到乱码。
 - 把原始响应**原样存成 JSON 文件**（不要只抄布尔字段），后面交给脚本。
-- 原始回读用同插件 `workflow-openapi` 的 `describe_raw.py DescribePipelineRun --decode` 与 `workflow_api.py DescribePipelineRunNodes`，契约见该 skill 的 `references/actions.md`；不要凭通用命名虚构接口路径、参数名或分页字段。
+- 在同插件 `workflow-openapi/scripts/` 目录下，将 `RUN_ID` 和 `REGION` 设为完整运行 ID 和地域缩写。运行详情用 `python3 describe_raw.py DescribePipelineRun --param runId="$RUN_ID" --region "$REGION" --decode`，节点原文用 `python3 describe_raw.py DescribePipelineRunNodes --param runId="$RUN_ID" --region "$REGION" --decode`。`workflow_api.py DescribePipelineRunNodes` 只输出摘要，不含 `inputs`、`outputs` 原文。契约见该 skill 的 `references/actions.md`；不要凭通用命名虚构接口路径、参数名或分页字段。
 
 ### 第 2 步：单独取节点列表
 
@@ -174,7 +174,10 @@ python3 <skill目录>/scripts/quarantine_move.py --src <工作目录> --dst <隔
 
 ### 第 13 步：成功后独立验收
 
-"运行成功"只说明平台把作业跑完了，不说明业务结果对。独立读回四类证据：
+"运行成功"只说明平台把作业跑完了，不说明业务结果对。按交付方式独立核验：
+
+- **纯 PFS 文件交付**：先核对下列第 1、2 项。经用户授权后，登录挂载同一块 PFS 的开发机，只读核对约定路径下的文件数量、内容和业务结果，留存路径、预期值和实测值。缺少必要证据时标为待核验。
+- **BOS 对象交付**：核对下列四类证据：
 
 1. **原始运行回读**：终态为成功、失败事件为空。
 2. **节点终态**：必要节点全部成功，每个节点都有作业 ID；缺节点或节点被省略即不通过。
@@ -274,7 +277,7 @@ python3 <skill目录>/scripts/quarantine_selftest.py --keep     # 保留临时�
 
 ### scripts/verify_acceptance.py
 
-成功运行独立验收：汇总四类证据逐条判定。
+仅用于 BOS 对象交付，需提供运行详情、节点列表、真实的 BOS 对象读回记录和业务验收器输出。纯 PFS 文件交付按第 13 步单独核验，不得用空数组或虚构记录代替 `--bos`，也不得声称本脚本已通过。
 
 ```bash
 python3 <skill目录>/scripts/verify_acceptance.py --run <原始运行详情.json> --nodes <节点列表.json> \
@@ -324,7 +327,7 @@ python3 <skill目录>/scripts/verify_acceptance.py --cases <skill目录>/assets/
 3. **按序步骤**：每一步写明要读回什么证据、这一步成功的判据是什么、用哪个随附文件或命令。
 4. **停止规则与不能声明的结论**：超预算即停并记未完成（平台原因）；不声明加速比、并发、费用、停费时刻；隔离产物不算成功。
 5. **确认点与范围边界**：哪些动作要先征得用户确认，哪些超出本技能范围（改业务代码、改模板、换资源池或队列、调规格）。
-6. **怎么判断问题解决了**：重试成功后按独立验收四件套核验，不只看终态。
+6. **怎么判断问题解决了**：重试成功后按第 13 步对应的交付方式核验，不只看终态。
 
 不要靠试错推进：反复改参数、反复重试、反复重启代理来碰运气不是诊断手段；不要用与本领域证据无关的通用分类表替代上面既定的四类判决。调用方要求结构化输出时，按调用方给出的格式输出。
 

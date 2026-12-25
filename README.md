@@ -19,7 +19,7 @@
 |---|---|---|---|
 | [aihc-eval](plugins/aihc-eval) | 0.7.1 | 百舸模型评测工具集：覆盖具身评测的模型侧与评测集侧接入——把自定义推理服务改造成可用的 Model Server、把自定义 benchmark 镜像接入评测；并附带空闲卡队列查询与开发机全生命周期管理（建机、SSH 连接、保存镜像、清理与删除）。 | skills：Claude Code、Codex、Copilot CLI、Cursor |
 | [aihc-eval-openapi](plugins/aihc-eval-openapi) | 0.2.1 | 百舸具身评测 OpenAPI 实践：以苏州地域为例，给出评测任务的调用顺序、签名与幂等、CreateEmbodiedEval 请求体（预置模型、自有权重、自有镜像、全托管资源池）、结果与回放视频读取和常见报错排查。 | skills：Claude Code、Codex、Copilot CLI、Cursor |
-| [aihc-workflow-openapi](plugins/aihc-workflow-openapi) | 0.9.8 | 百舸工作流与数据管线工具集：提供北京地域 11 个工作流 OpenAPI 调用排错与官方工作流模板（完整管线与单步模板）选型改造（workflow-openapi）、数据处理管线 CPU/GPU 拆解、开发机逐步验证与工作流迁移（pipeline-decompose）、运行失败归因与有界恢复验收（workflow-run-recovery）、空闲 GPU 与同池配对 CPU 队列查询（aihc-gpu-pool-finder），以及开发机创建、SSH、环境清理、打镜像与安全删除（aihc-devbox）。工作流接口及随附脚本限北京地域。 | skills：Claude Code、Codex、Copilot CLI、Cursor |
+| [aihc-workflow-openapi](plugins/aihc-workflow-openapi) | 0.10.1 | 百舸工作流与数据管线工具集：提供 11 个工作流 OpenAPI 调用排错（默认北京，其他地域加 --region）与官方工作流模板（完整管线与单步模板）选型改造（workflow-openapi）、数据处理管线 CPU/GPU 拆解、开发机逐步验证与工作流迁移（pipeline-decompose）、运行失败归因与有界恢复验收（workflow-run-recovery）、空闲 GPU 与同池配对 CPU 队列查询（aihc-gpu-pool-finder），以及开发机创建、SSH、环境清理、打镜像与安全删除（aihc-devbox）。 | skills：Claude Code、Codex、Copilot CLI、Cursor |
 
 ## ⚠️ 使用须知
 
@@ -32,7 +32,7 @@
 - **凭证安全**：AK/SK 等访问凭证请通过环境变量或客户端的安全配置注入，不要写入代码或提交到仓库，并按最小权限原则授权。
 - **建议先在非生产环境试用**，确认行为符合预期后再接入正式流程。
 - **同名 skill 请只启用一份**：`aihc-eval` 与 `aihc-workflow-openapi` 两个插件都带 `aihc-devbox`、`aihc-gpu-pool-finder` 两个同名 skill，内容不同；同时安装时请只启用其中一份，避免互相遮蔽。
-- **工作流接口限北京地域**：`aihc-workflow-openapi` 的工作流 OpenAPI 与随附脚本固定为北京地域入口，不能用于其他地域。
+- **工作流地域**：`aihc-workflow-openapi` 的工作流脚本默认使用北京（`bj`）和 HTTPS。其他地域每条命令都加 `--region <地域>`（如苏州 `--region su`）。各地域可用能力不同，请先做只读查询，确认工作流、资源池、队列和挂载的 BOS 桶在同一地域。详见[地域与验证范围](plugins/aihc-workflow-openapi/skills/workflow-openapi/SKILL.md#地域)。
 
 本仓库按"现状"（AS IS）提供，不附带任何明示或默示担保，详见 [LICENSE](./LICENSE) 第 7、8 条。
 
