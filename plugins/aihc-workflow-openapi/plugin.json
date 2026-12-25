@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aihc-workflow-openapi",
-  "version": "0.9.8",
-  "description": "百舸工作流与数据管线工具集：提供北京地域 11 个工作流 OpenAPI 调用排错与官方工作流模板（完整管线与单步模板）选型改造（workflow-openapi）、数据处理管线 CPU/GPU 拆解、开发机逐步验证与工作流迁移（pipeline-decompose）、运行失败归因与有界恢复验收（workflow-run-recovery）、空闲 GPU 与同池配对 CPU 队列查询（aihc-gpu-pool-finder），以及开发机创建、SSH、环境清理、打镜像与安全删除（aihc-devbox）。工作流接口及随附脚本限北京地域。",
+  "version": "0.10.1",
+  "description": "百舸工作流与数据管线工具集：提供 11 个工作流 OpenAPI 调用排错（默认北京，其他地域加 --region）与官方工作流模板（完整管线与单步模板）选型改造（workflow-openapi）、数据处理管线 CPU/GPU 拆解、开发机逐步验证与工作流迁移（pipeline-decompose）、运行失败归因与有界恢复验收（workflow-run-recovery）、空闲 GPU 与同池配对 CPU 队列查询（aihc-gpu-pool-finder），以及开发机创建、SSH、环境清理、打镜像与安全删除（aihc-devbox）。",
   "author": {
     "name": "Baidu AI Cloud AIHC",
     "url": "https://cloud.baidu.com/product/aihc.html"

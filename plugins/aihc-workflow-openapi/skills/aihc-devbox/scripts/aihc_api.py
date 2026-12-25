@@ -125,6 +125,31 @@ def bce(method: str, host: str, path: str = "/", params: dict | None = None,
     Returns:
         (HTTP 状态码, 解析后的 JSON 对象或原始文本)
     """
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    code, raw, _ = bce_raw(method, host, path, params, data, extra_headers, timeout)
+    text = raw.decode("utf-8", errors="replace")
+    try:
+        return code, json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError:
+        return code, text
+
+
+def bce_raw(method: str, host: str, path: str = "/", params: dict | None = None, data: bytes | None = None,
+            extra_headers: dict | None = None, timeout: int = 60) -> tuple[int, bytes, dict]:
+    """发起 BCE v1 签名 HTTPS 请求，返回原始字节和响应头，用于下载对象等非 JSON 响应。
+
+    Args:
+        method: HTTP 方法
+        host: 目标服务域名
+        path: 请求路径
+        params: URL 查询参数字典
+        data: 请求体字节，无请求体时为 None
+        extra_headers: 附加请求头字典，参与签名
+        timeout: 超时秒数
+
+    Returns:
+        (HTTP 状态码, 响应体字节, 小写键的响应头字典)
+    """
     ak, sk = creds()
     query = {k: str(v) for k, v in (params or {}).items()}
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -137,18 +162,13 @@ def bce(method: str, host: str, path: str = "/", params: dict | None = None,
     creq = "\n".join([method, _q(path, safe="/-_.~"), canon_qs, canon_h])
     sig = hmac.new(skey.encode(), creq.encode(), hashlib.sha256).hexdigest()
     headers["authorization"] = f"{prefix}/{';'.join(names)}/{sig}"
-    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
     url = f"https://{host}{_q(path, safe='/-_.~')}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            code, text = resp.status, resp.read().decode("utf-8", errors="replace")
+            return resp.status, resp.read(), {k.lower(): v for k, v in resp.headers.items()}
     except urllib.error.HTTPError as e:
-        code, text = e.code, e.read().decode("utf-8", errors="replace")
-    try:
-        return code, json.loads(text) if text.strip() else {}
-    except json.JSONDecodeError:
-        return code, text
+        return e.code, e.read(), {k.lower(): v for k, v in (e.headers or {}).items()}
 
 
 def call(action: str, *, region: str = "bj", method: str = "GET", params: dict | None = None,

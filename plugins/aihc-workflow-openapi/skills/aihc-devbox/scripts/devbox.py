@@ -34,7 +34,7 @@ import uuid
 import aihc_api
 import bos
 
-HOME =pathlib.Path(os.path.expanduser(os.getenv("AIHC_DEVBOX_HOME", "~/.aihc-devbox")))
+HOME = pathlib.Path(os.path.expanduser(os.getenv("AIHC_DEVBOX_HOME", "~/.aihc-devbox")))
 STATE = HOME / "state.json"
 KEY = pathlib.Path.home() / ".ssh" / "aihc_devbox"
 SSH_CONF = pathlib.Path.home() / ".ssh" / "config.d" / "aihc-devbox"
@@ -594,6 +594,7 @@ def cmd_wait(args: argparse.Namespace) -> int:
         退出码（0 运行中，1 失败，2 超时）
     """
     dev_id, region = resolve_dev_id(args.name)
+    region = args.region or region
     t0, seq = time.time(), []
     while time.time() - t0 < args.budget:
         detail = get_instance(dev_id, region)
@@ -659,6 +660,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         退出码 0
     """
     dev_id, region = resolve_dev_id(args.name)
+    region = args.region or region
     detail = get_instance(dev_id, region)
     conf = detail.get("conf", {})
     (conf.get("access") or {}).pop("sshRSAPubKey", None)
@@ -981,6 +983,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_create)
     p = sub.add_parser("wait")
     p.add_argument("name")
+    p.add_argument("--region", choices=tuple(aihc_api.HOSTS), help="按名称默认查台账地域，按 ID 默认北京")
     p.add_argument("--budget", type=int, default=1800)
     p.set_defaults(fn=cmd_wait)
     p = sub.add_parser("ssh-config")
@@ -988,6 +991,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_ssh_config)
     p = sub.add_parser("show")
     p.add_argument("name")
+    p.add_argument("--region", choices=tuple(aihc_api.HOSTS), help="按名称默认查台账地域，按 ID 默认北京")
     p.set_defaults(fn=cmd_show)
     p = sub.add_parser("pack-image")
     p.add_argument("name", help="台账名称或 dv-* 实例 ID")

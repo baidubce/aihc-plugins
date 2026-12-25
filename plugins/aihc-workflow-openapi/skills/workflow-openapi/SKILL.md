@@ -1,6 +1,6 @@
 ---
 name: workflow-openapi
-description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用、排错、端到端验证及官方 PipelineTemplate 选型改造指南；适用于查询或操作工作流模板与运行、定位 HTTP/HTTPS 与业务错误码、解析 manifest 与节点状态、以及基于官方模板搭建或调试数据处理工作流的场景。
+description: 百度智能云百舸（AIHC）工作流 OpenAPI 调用、排错、端到端验证及官方 PipelineTemplate 选型改造指南（默认北京，其他地域加 --region）；适用于查询或操作工作流模板与运行、定位 HTTP/HTTPS 与业务错误码、解析 manifest 与节点状态、以及基于官方模板搭建或调试数据处理工作流的场景。
 ---
 
 <!-- aihc-plugins:version-check -->
@@ -9,20 +9,29 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
 > - 结论是「查不了」（退出码 3）：告诉用户这次没法检查版本，然后照常继续。
 <!-- /aihc-plugins:version-check -->
 
-# 工作流 OpenAPI（北京地域）操作与排错指南
+# 工作流 OpenAPI 操作与排错指南
 
 ## 适用场景
 
-- 通过北京地域工作流 OpenAPI（11 个接口，官方文档见 `references/actions.md` 第 0 节，入口 [DescribePipelines](https://cloud.baidu.com/doc/AIHC/s/1mtmdsxbe)）查询或操作模板与运行（列表、详情、节点、创建、更新、触发、停止、重试、删除）。
+- 通过工作流 OpenAPI（11 个接口，默认北京地域，见[官方文档索引](references/actions.md#0-官方-api-文档)）查询或操作模板与运行（列表、详情、节点、创建、更新、触发、停止、重试、删除）。
 - 排查工作流接口的 HTTP/HTTPS `404 ResourceNotFound`、业务错误码、签名请求头或随附脚本退出码问题。
 - 读取并解析原始响应里的 `manifest`、`originalManifest`、`inputParameters`、节点 `inputs`/`outputs`、`failureEvents` 与模板/运行/节点状态。
-- 在北京地域执行 11 个接口的端到端可用性验证并清理测试运行记录。
+- 在北京或其他地域执行 11 个接口的端到端可用性验证并清理测试运行记录。
+
+## 地域
+
+工作流接口按地域分入口：`aihc.<地域>.baidubce.com`，地域缩写有 `bj`（北京）、`gz`（广州）、`su`（苏州）、`bd`（保定）、`yq`（阳泉）、`cd`（成都）、`hkg`（香港）、`fwh`（武汉）。随附的 `workflow_api.py` 和 `describe_raw.py` 默认北京，其他地域每条命令都加 `--region <地域>`（含预览、`--confirm` 和回读）；写操作的预览指纹绑定地域，换地域后要重新预览。
+
+- **同一地域**：模板、资源池、队列、开发机、BOS 桶都要在同一个地域；模板绑定的 `resourcePoolId` 要是该地域的资源池，工作流和开发机只能挂同地域的 BOS 桶。
+- **实测范围**：北京 11 个接口全部实测过；苏州实测过建模板、触发运行、查询节点，最小 CPU 冒烟运行成功；广州、保定、阳泉、成都、香港的只读查询返回正常；武汉的查询返回 `500`，使用前先用只读探针确认。
+- **协议**：所有地域默认 HTTPS。仅在告知明文传输风险并获用户明确授权后才可改用 HTTP，不自动降级。
+- **资源池要自己选**：同一个账号在不同地域的资源池不同；在其他地域先查该地域的资源池和队列，选用户有权限且已在用的池。用不熟悉的资源池时，`CreatePipelineRun` 可能返回 `500 InternalError`，换成该地域用户已有工作流在用的资源池再试。
 - 基于官方发布态模板（P1～P6、P8 完整管线或 43 个单步独立模板）选型、改造、校验并提交 `PipelineTemplate`。
 
 ## 不适用场景
 
 - **删除工作流模板**：本手册的 11 个接口和随附脚本不含删除模板；需要时在控制台操作，或经确认后按公开 API [DeletePipeline](https://cloud.baidu.com/doc/AIHC/s/Bmtmkncn7) 调用。
-- **其他地域或非工作流接口族**：随附脚本固定请求北京域名 `aihc.bj.baidubce.com`，不可用于其他地域；其他地域与其他接口族的入口和协议须单独实测，不照搬北京工作流接口的结论。
+- **非工作流接口族**：请查阅对应接口族的文档。
 - **工作流 OpenAPI 以外的运维**：如底层计算作业日志拉取、队列/资源池配额调整、BOS 桶或 PFS 实例创建。
 
 ---
@@ -47,7 +56,7 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
 2. **凭据注入**
    - 凭据只通过环境变量 `AIHC_AK`、`AIHC_SK` 成对注入（密钥管理器或不回显 `read -s`），SK 仅在本地参与签名、不随请求发送；严禁写入命令行、代码、历史、日志或 `manifest`。
 
-3. **北京地域协议口径与首次明文告知**
+3. **各地域默认 HTTPS 与首次明文告知**
    - **现状**：11 个接口均支持签名调用；协议以[官方 API 文档](https://cloud.baidu.com/doc/AIHC/s/1mtmdsxbe)为准：建议优先使用 HTTPS；HTTPS 返回 `404 ResourceNotFound` 时，经用户确认后可改用 HTTP，不自动切换。切勿断言“北京只开放 HTTP”或“不支持 HTTPS”。
    - **改用 HTTP 时**：随附脚本默认 HTTPS 且**不自动降级**，走 HTTP 时每条命令（含预查、预览、`--confirm` 和回读）都必须同时加 `--scheme http --allow-plaintext-http`；写操作预览指纹绑定协议，预览与 `--confirm` 须使用同一组协议参数。
      - 只传 `--scheme http`：本地报错退出码 1，请求不发出。
@@ -56,8 +65,8 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
    - **用户明确要求 HTTPS 时**：随附脚本不传协议参数，先发一条只读探针 `DescribePipelines --page-number 1 --page-size 1`；返回 200 则整次操作统一用 HTTPS；返回 `404 ResourceNotFound` 时如实告知“HTTPS 入口此刻不可用”，由用户决定是否改用 HTTP，**不得自动切换**。同一次写操作严禁混用协议。
 
 4. **入口只读探针**
-   - 怀疑入口未上线或核验连通时，直接发只读探针（下例为 HTTP 写法；使用 HTTPS 时去掉 `--scheme http --allow-plaintext-http`）：
-     - 原始 HTTP 请求（目标 `http://aihc.bj.baidubce.com/?action=DescribePipelines&pageNumber=1&pageSize=1`）：
+   - 怀疑入口未上线或核验连通时，直接发只读探针（以下为北京 HTTPS 示例）：
+     - 原始 HTTP 请求（目标 `https://aihc.bj.baidubce.com/?action=DescribePipelines&pageNumber=1&pageSize=1`）：
        ```http
        GET /?action=DescribePipelines&pageNumber=1&pageSize=1 HTTP/1.1
        Host: aihc.bj.baidubce.com
@@ -68,7 +77,7 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
      - 随附脚本命令：
        ```bash
        python3 <skill目录>/scripts/workflow_api.py DescribePipelines \
-         --page-number 1 --page-size 1 --scheme http --allow-plaintext-http
+         --page-number 1 --page-size 1
        ```
      返回 200 且回显 `items`/`total`/`pageNumber`/`pageSize` 即入口与鉴权正常（`items: []` 也属成功）。
 
@@ -127,7 +136,7 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
 
 所有写操作（`CreatePipeline`、`UpdatePipeline`、`CreatePipelineRun`、`StopPipelineRun`、`RetryPipelineRun`、`DeletePipelineRun`，含失败后用 `UpdatePipeline` 修复线上模板）均执行：
 
-1. **同协议只读预查**：先用与写入相同的协议查目标现状（建模板前按 `name` 查重并精确比对；停/重试/删前查 `DescribePipelineRun`）。**只读预查失败时禁止继续确认写入**；写预览不联网，HTTPS 预查报 404 时绝不能用 HTTPS 预览指纹提交，须先按协议口径改用 HTTP 重做预查成功，再按 HTTP 重新预览拿新指纹。
+1. **同协议只读预查**：先用与写入相同的协议查目标现状（建模板前按 `name` 查重并精确比对；停/重试/删前查 `DescribePipelineRun`）。**只读预查失败时禁止继续确认写入**；写预览不联网，HTTPS 预查报 404 时绝不能用 HTTPS 预览指纹提交，应先核对入口和参数。若告知明文风险并获准改用 HTTP，须按 HTTP 重新预查成功后再预览，使用新指纹。
 2. **写前预览**：运行 `workflow_api.py` 不带 `--confirm`，得到退出码 `2` 的预览 JSON（含 `fingerprint`、`scheme`、`target`、`bodyFields`，不读凭据不联网）。
 3. **逐项向用户确认**：打开 body 核对实际取值，向用户逐项展示目标、协议、关键字段及影响（新建/更新模板时列清模板名、`pipelineType`、`resourcePoolId`、队列、镜像、BOS/PFS 挂载与路径、GPU 接口规格、`tasks.dependencies`、`autoCreatePVC: true` 副作用及测试模板会保留在控制台；触发/重试时说明会真实起作业、占配额并计费），取得用户**逐项明确同意**。
 4. **单次确认执行**：经用户逐项明确同意后，才用与预览**完全相同的参数（含同一协议参数）**加 `--confirm <fingerprint>` 只执行一次。
@@ -173,7 +182,7 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
 
 ### 步骤 6：11 个接口端到端验证流程
 
-新环境接入或需证明北京 11 个接口全部真实可用且不留运行记录时使用。全程使用同一协议（下文为 HTTP 写法，每条命令带 `--scheme http --allow-plaintext-http`；使用 HTTPS 时全部去掉），每个写步骤均按步骤 4 先预览、**经用户逐项明确同意后**才单次 `--confirm`。
+新环境接入或需证明北京 11 个接口全部真实可用且不留运行记录时使用。全程使用同一地域和协议（默认 HTTPS），每个写步骤均按步骤 4 先预览、**经用户逐项明确同意后**才单次 `--confirm`。
 
 - **执行前须与用户确认**：会真实创建 1 个模板、触发 2 次运行（起小规模 CPU 作业，占队列配额并计费）、停止 1 次、重试 1 次、删除 2 条运行记录；确认唯一模板名、`resourcePoolId`、队列 ID、含 `python3` 的镜像地址与资源规格（默认 4 核 CPU、16 GiB 内存、4 GiB 共享内存，无 GPU）；**明确告知两项副作用与限制**：① 随附脚本不含删除模板，测试模板会保留在控制台；② 模板含 `autoCreatePVC: true`，运行时会自动创建 PVC，清理运行记录后是否残留未验证。
 - **模板准备**：复制 `<skill目录>/templates/pipeline-cpu-smoke.yaml`（单 Head RayJob，打印后 `sleep 60` 留出停止窗口）到本地新文件，替换 `<队列ID>` 与 `<镜像地址>`，以 YAML 原文（`--manifest-input-format yaml`）提交。
@@ -245,46 +254,44 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
 
 ## 随附文件说明
 
-所有随附脚本仅依赖 Python 3 标准库，凭据统一从环境变量 `AIHC_AK`、`AIHC_SK` 读取。
+所有随附脚本仅依赖 Python 3 标准库，凭据统一从环境变量 `AIHC_AK`、`AIHC_SK` 读取。默认北京地域，其他地域加 `--region <地域>`。
 
 1. **`<skill目录>/scripts/workflow_api.py`**
-   - **用途**：调用北京地域全部 11 个工作流 OpenAPI，带参数与 JSON 重复键校验、写操作预览指纹绑定（绑定方法、协议、query 与 body 哈希）及安全字段投影（只输出标识、状态、时间标量及 `hasFailureEvents`，不输出 `manifest`/`failureEvents` 原文）。
+   - **用途**：调用全部 11 个工作流 OpenAPI（默认北京，`--region` 切换地域），带参数与 JSON 重复键校验、写操作预览指纹绑定（绑定方法、协议、地域入口、query 与 body 哈希）及安全字段投影（只输出标识、状态、时间标量及 `hasFailureEvents`，不输出 `manifest`/`failureEvents` 原文）。
    - **环境变量**：`AIHC_AK`、`AIHC_SK`（成对注入；写预览不读凭据）。
-   - **常用参数**：`<Action>` 子命令、各短横线查询参数（将 OpenAPI 驼峰 Query 参数映射为 `--pipeline-id`、`--run-id`、`--page-number`、`--page-size`、`--keyword`、`--name`、`--pipeline-type`、`--resource-pool-id`、`--status`、`--start-time`、`--end-time`）、`--body <UTF-8 JSON文件>`、`--manifest-input-format {base64,yaml}`（默认 `base64`；body 为 YAML 原文时传 `yaml`）、`--scheme {https,http}`（默认 `https`）、`--allow-plaintext-http`、`--confirm <fingerprint>`。
-   - **用法示例**（HTTP 写法；使用 HTTPS 时去掉两个协议参数）：
+   - **常用参数**：`<Action>` 子命令、各短横线查询参数（将 OpenAPI 驼峰 Query 参数映射为 `--pipeline-id`、`--run-id`、`--page-number`、`--page-size`、`--keyword`、`--name`、`--pipeline-type`、`--resource-pool-id`、`--status`、`--start-time`、`--end-time`）、`--body <UTF-8 JSON文件>`、`--manifest-input-format {base64,yaml}`（默认 `base64`；body 为 YAML 原文时传 `yaml`）、`--region <地域>`（默认 `bj`）、`--scheme {https,http}`（默认 `https`）、`--allow-plaintext-http`、`--confirm <fingerprint>`。
+   - **用法示例**（默认 HTTPS；非北京地域每条命令加 `--region <地域>`）：
      ```bash
      # 只读列表（对应 GET /?action=DescribePipelines&pageNumber=1&pageSize=10）
      python3 <skill目录>/scripts/workflow_api.py DescribePipelines \
-       --page-number 1 --page-size 10 --scheme http --allow-plaintext-http
+       --page-number 1 --page-size 10
 
      # 写操作第 1 步：预览获取 fingerprint（退出码 2，不发请求）
      python3 <skill目录>/scripts/workflow_api.py CreatePipeline \
-       --body ./create.json --manifest-input-format yaml \
-       --scheme http --allow-plaintext-http
+       --body ./create.json --manifest-input-format yaml
 
      # 写操作第 2 步：核对字段并经用户逐项明确同意后，才用完全相同参数加 --confirm 只执行一次
      python3 <skill目录>/scripts/workflow_api.py CreatePipeline \
-       --body ./create.json --manifest-input-format yaml \
-       --scheme http --allow-plaintext-http --confirm <fingerprint>
+       --body ./create.json --manifest-input-format yaml --confirm <fingerprint>
      ```
 
 2. **`<skill目录>/scripts/describe_raw.py`**
-   - **用途**：北京地域 5 个只读 `Describe*` 接口的原始响应查询工具，用于查看完整 `manifest`、`originalManifest`、`inputParameters`、节点 `inputs`/`outputs` 与 `failureEvents`。
+   - **用途**：5 个只读 `Describe*` 接口的原始响应查询工具（默认北京，`--region` 切换地域），用于查看完整 `manifest`、`originalManifest`、`inputParameters`、节点 `inputs`/`outputs` 与 `failureEvents`。
    - **环境变量**：`AIHC_AK`、`AIHC_SK`（成对注入）。
-   - **全部支持参数**：位置参数 `action`（限 5 个 `Describe*`）、`--param KEY=VALUE`（可重复，KEY 使用 OpenAPI **原生驼峰参数名**，如 `pipelineId`、`runId`、`pageNumber`、`pageSize`）、`--scheme {https,http}`（默认 `https`）、`--allow-plaintext-http`、`--decode`（Base64 字段解码一次，JSON 字符串字段解析一次；解码一次后仍像 Base64 时在 `_decodeNotes` 记录提示）。
+   - **全部支持参数**：位置参数 `action`（限 5 个 `Describe*`）、`--param KEY=VALUE`（可重复，KEY 使用 OpenAPI **原生驼峰参数名**，如 `pipelineId`、`runId`、`pageNumber`、`pageSize`）、`--region <地域>`（默认 `bj`）、`--scheme {https,http}`（默认 `https`）、`--allow-plaintext-http`、`--decode`（Base64 字段解码一次，JSON 字符串字段解析一次；解码一次后仍像 Base64 时在 `_decodeNotes` 记录提示）。
    - **重要边界**：**没有 `--output` 参数**（传入会在本地报参数错误、退出码 2），结果**只写到 stdout**，落盘必须用 shell 重定向（如 `> run.json`）；输出为上游原始响应，**不含 `scheme` 字段**，须凭实际命令行参数确认所用协议。
    - **用法示例**：
      ```bash
      umask 077
      python3 <skill目录>/scripts/describe_raw.py DescribePipeline \
-       --param pipelineId=<模板ID> --scheme http --allow-plaintext-http --decode > template_raw.json
+       --param pipelineId=<模板ID> --decode > template_raw.json
 
      python3 <skill目录>/scripts/describe_raw.py DescribePipelineRun \
-       --param runId=<运行ID> --scheme http --allow-plaintext-http --decode > run_raw.json
+       --param runId=<运行ID> --decode > run_raw.json
      ```
 
 3. **`<skill目录>/references/actions.md`**
-   - **用途**：北京地域 11 个工作流接口契约速查手册，汇总入口协议、签名步骤、参数位置、错误码、状态语义、脚本退出码与写前确认核实规则；遇到字段细节或错误码核对时查阅。
+   - **用途**：11 个工作流接口契约速查手册（入口协议以北京为例），汇总入口协议、签名步骤、参数位置、错误码、状态语义、脚本退出码与写前确认核实规则；遇到字段细节或错误码核对时查阅。
 
 4. **`<skill目录>/references/official-templates.md`**
    - **用途**：官方工作流模板速查手册，包含 P1～P6、P8 完整管线选型表、43 个单步模板作用域差异、`datasources`/`jobSpec` 核心模式与改造提交前核对清单。
@@ -306,9 +313,9 @@ description: 百度智能云百舸（AIHC）北京地域工作流 OpenAPI 调用
 ## 输出要求
 
 - 调用方要求结构化输出时，按调用方给出的格式输出。
-- 给出接口查询或调用命令时，同步说明对应的 OpenAPI 方法、原生参数名与位置（Query 还是 JSON body）及随附脚本参数，便于核对契约或在 `workflow_api.py`、`describe_raw.py` 与自建客户端之间切换；展示原始 HTTP 请求或说明必备请求头时，采用标准 HTTP 报文头行格式（`Host: aihc.bj.baidubce.com`、`Version: v2`、`x-bce-date: <UTC>`、`Authorization: bce-auth-v1/...`，带请求体时加 `Content-Type: application/json`），避免仅用表格分列而省略标准请求头写法。
+- 给出接口查询或调用命令时，同步说明对应的 OpenAPI 方法、原生参数名与位置（Query 还是 JSON body）及随附脚本参数，便于核对契约或在 `workflow_api.py`、`describe_raw.py` 与自建客户端之间切换；展示原始 HTTP 请求或说明必备请求头时，采用标准 HTTP 报文头行格式（`Host: aihc.bj.baidubce.com`，其他地域为 `aihc.<地域>.baidubce.com`；`Version: v2`、`x-bce-date: <UTC>`、`Authorization: bce-auth-v1/...`，带请求体时加 `Content-Type: application/json`），避免仅用表格分列而省略标准请求头写法。
 - 排错诊断时，必须写明实际协议（HTTP/HTTPS）、Action 名、HTTP 状态码与错误码、`requestId`、是否走 `/?action=` 根路径及下一步处理方式。
-- 给出可执行命令时，明确凭据经 `AIHC_AK`/`AIHC_SK` 环境变量注入；使用 HTTP 时命令带齐 `--scheme http --allow-plaintext-http`，首次使用时写出明文传输告知。
+- 给出可执行命令时，明确凭据经 `AIHC_AK`/`AIHC_SK` 环境变量注入；各地域默认 HTTPS，不加协议参数；非北京地域加 `--region <地域>`。仅在告知明文传输风险并获得明确授权后，才同时加 `--scheme http --allow-plaintext-http`，不得自动降级。
 - 涉及任何写操作，或给出模板选型、编写与单步改造方案时，同步交代上线前的完整核对闭环（占位符替换与本地 YAML 语法校验、向用户逐项展示目标/关键字段与影响并取得明确同意、以 YAML 原文传 `manifest` 并同传 `resourcePoolId` 提交、以及提交后的双路回读判定标准）；未实际触发运行时不得声称模板可运行。
 - 引用随附的 3 份官方脱敏模板时，逐个写出具体文件名（`<skill目录>/templates/official-p1-visual-clean.yaml`、`<skill目录>/templates/official-p5-unify-merge.yaml`、`<skill目录>/templates/official-p6-cpu-gpu-split.yaml`），不使用带 `*` 的通配符写法。
 - 引用原始详情或解码后的 `manifest`/`inputs` 时，先对 `AccountID`、`CceClusterID`/`cceClusterId`、`ResourcePoolID`/`resourcePoolId`、`pipelineId`、`runId` 及凭据路径做脱敏处理。

@@ -1,6 +1,6 @@
 ---
 name: aihc-devbox
-description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：按 spec 创建开发机（支持公网 BLB SSH 与 PFS/BOS 挂载）、连接已有开发机（TCP 探测与远端执行授权）、保存镜像前可写层清理与 KubeRay 探针检查、通过 OpenAPI 保存开发机为镜像（CreateDevInstanceImagePackJob）或轻量补层、校验镜像 digest，以及按 ID 安全删除开发机并复核 404；另可列出当前账号的 BOS Bucket 与地域、按前缀列举对象，并给开发机或工作流配置 BOS 挂载。用户说「建一台开发机」「我有哪些 BOS bucket」「给开发机 / 工作流挂个 BOS」「本地 ssh 连开发机」「把开发机打成镜像 / 保存为镜像」「清理开发机可写层」「删掉我建的开发机」时使用。
+description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：按 spec 创建开发机（支持公网 BLB SSH 与 PFS/BOS 挂载）、连接已有开发机（TCP 探测与远端执行授权）、保存镜像前可写层清理与 KubeRay 探针检查、通过 OpenAPI 保存开发机为镜像（CreateDevInstanceImagePackJob）或轻量补层、校验镜像 digest，以及按 ID 安全删除开发机并复核 404；另可列出当前账号的 BOS Bucket 与地域、按前缀列举对象、为工作流中间产物新建 BOS Bucket，并给开发机或工作流配置 BOS 挂载。用户说「建一台开发机」「我有哪些 BOS bucket」「建一个 BOS 桶」「给开发机 / 工作流挂个 BOS」「本地 ssh 连开发机」「把开发机打成镜像 / 保存为镜像」「清理开发机可写层」「删掉我建的开发机」时使用。
 ---
 
 # aihc-devbox
@@ -16,7 +16,7 @@ description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：
 | `scripts/devbox_cleanup.sh` | 保存镜像前可写层清理：`MODE=list` 先列清单供确认，`MODE=delete` 清理凭据/日志/缓存并复核保留平台 SSH 登录脚本 |
 | `scripts/ccr_temp_password.py` | 经用户同意后为 CCR 企业版实例校验状态或签发短期临时密码（写入 `0600` 权限文件，不打印密码） |
 | `scripts/image_ref.py` | 只读查询镜像 manifest 与 digest；支持 `--patch-wget` 通过 Registry V2 零拉取补充 KubeRay 探针所需的 `wget` 兼容层 |
-| `scripts/bos.py` | BOS 只读查询：列出当前账号拥有的 Bucket 及地域、确认 Bucket 能否访问、按前缀列举对象，给出可填入挂载配置的 `sourcePath` |
+| `scripts/bos.py` | BOS 查询与建桶：列出当前账号拥有的 Bucket 及地域、确认 Bucket 能否访问、按前缀列举对象，给出可填入挂载配置的 `sourcePath`；汇总并抽查工作流输出前缀下的结果文件（`peek`，只读）；没有可写桶交接工作流中间产物时，经确认新建私有空桶（`create`，先预览后确认） |
 
 ---
 
@@ -33,13 +33,18 @@ description: 百舸（AIHC）开发机与自定义镜像全生命周期管理：
 先做[建机前的资源自查](../pipeline-decompose/references/resource-discovery.md)，再决定是否需要新建。优先用当前身份查询目标池绑定的 PFS、同池开发机的挂载和配对队列，不要求用户手填能查到的 ID 或路径。以下命令只读，可从已有实例反查池 ID：
 
 ```bash
-python3 <skill_dir>/scripts/devbox.py inventory --region bj --name <项目关键词>
-python3 <skill_dir>/scripts/devbox.py pool-storage <池ID> --region bj --fallback-devboxes
-python3 <skill_dir>/scripts/devbox.py inventory --region bj --pool <池ID>
-python3 <skill_dir>/scripts/devbox.py inspect <开发机ID> --region bj
+REGION=su  # 替换为实例所在地域，省略 --region 时默认北京
+python3 <skill_dir>/scripts/devbox.py inventory --region "$REGION" --name <项目关键词>
+python3 <skill_dir>/scripts/devbox.py pool-storage <池ID> --region "$REGION" --fallback-devboxes
+python3 <skill_dir>/scripts/devbox.py inventory --region "$REGION" --pool <池ID>
+python3 <skill_dir>/scripts/devbox.py inspect <开发机ID> --region "$REGION"
+python3 <skill_dir>/scripts/devbox.py show <开发机ID> --region "$REGION"
+python3 <skill_dir>/scripts/devbox.py wait <开发机ID> --region "$REGION"
 ```
 
-需要给开发机或工作流配置 BOS 存储时，按 [BOS 查询与配置参考](references/bos-query.md)用 `bos.py` 列桶、确认地域与访问权限并列举项目前缀，再写进新建 spec、用 `add-bos` 追加到已有自建开发机，或用 `pipeline-decompose` 的 `add_bos_datasource.py` 加进工作流模板。
+`show`、`wait`、`pack-image` 和 `wait-pack` 按台账名称查询时沿用台账地域，直接传 `dv-*` 时默认北京，显式 `--region` 优先。创建开发机在 spec 里填 `region`，与资源池、队列和挂载桶保持一致。地域缩写见[选择地域](../pipeline-decompose/SKILL.md#选择地域)。
+
+需要给开发机或工作流配置 BOS 存储时，按 [BOS 查询与配置参考](references/bos-query.md)用 `bos.py` 列桶、确认地域与访问权限并列举项目前缀（没有可写的桶交接工作流中间产物时，经确认用 `create` 在工作流所在地域新建私有桶），再写进新建 spec、用 `add-bos` 追加到已有自建开发机，或用 `pipeline-decompose` 的 `add_bos_datasource.py` 加进工作流模板。
 
 `inventory` 按 `onlyMyDevs=true` 分页，`complete=false` 表示未取全。`inspect` 仅对授权范围内的候选取详情；`mounts` 为 null 表示未获挂载信息，空数组仅表示没有直接的 PFS/BOS 卷。共享账号下只将其他实例的可见配置作参考，不登录、不修改。项目 BOS 不明时先查 `pool-storage` 的 `pfsIds`。加 `--fallback-devboxes` 后，没有 PFS 候选才自动回查同池已有开发机挂载；可加 `--name` 按项目缩小范围。绑定和历史配置不证明目录读写权限或实例运行状态。
 
@@ -61,8 +66,8 @@ python3 <skill_dir>/scripts/devbox.py inspect <开发机ID> --region bj
 公网 SSH 可绑定与资源池同 VPC 的任一可用应用型 BLB（脚本自动过滤 `CCE/` 前缀的集群系统 BLB）：
 
 ```bash
-python3 <skill_dir>/scripts/devbox.py blbs <POOL_ID>
-python3 <skill_dir>/scripts/devbox.py ports <BLB_ID>
+python3 <skill_dir>/scripts/devbox.py blbs <POOL_ID> --region "$REGION"
+python3 <skill_dir>/scripts/devbox.py ports <BLB_ID> --region "$REGION"
 ```
 
 ### 3. 编写 spec 并经用户确认后建机

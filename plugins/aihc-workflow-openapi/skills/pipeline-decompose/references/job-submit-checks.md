@@ -102,6 +102,6 @@ EOF
 
 - `DescribePipeline` 返回的模板原文里，`imageConfig.password` 是**明文**；有这个账号工作流查询权限的人都能读到。这也是要用临时密码、不用长期密码的原因。
 - 运行快照（`DescribePipelineRun` 的 `manifest`）里没有 `password` 字段，`DescribeJob` 返回的 `password` 为空。
-- 回读模板、写验证记录和交付说明时，不输出 `imageConfig` 原文；只记录「已配置 / 未配置」和用户名来源。
+- 回读模板、写验证记录和总览时，不输出 `imageConfig` 原文；只记录「已配置 / 未配置」和用户名来源。
 
 控制台创建的部分模板使用了平台生成的拉取凭据，写法和上面不同；派生这类模板时保留原有的凭据配置，本文不涉及它的创建方式。
