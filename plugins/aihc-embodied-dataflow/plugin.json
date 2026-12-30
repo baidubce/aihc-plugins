@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "aihc-embodied-dataflow",
+  "version": "1.0.0",
+  "description": "百舸具身数据处理：支持数据管线设计、算力与队列查询、开发机验证、在线算子调用、工作流编排、排错与产物验收，以及 Lance 表数据湖登记。",
+  "author": {
+    "name": "Baidu AI Cloud AIHC",
+    "url": "https://cloud.baidu.com/product/aihc.html"
+  },
+  "homepage": "https://github.com/baidubce/aihc-plugins",
+  "repository": "https://github.com/baidubce/aihc-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "aihc",
+    "workflow",
+    "pipeline",
+    "openapi"
+  ]
+}

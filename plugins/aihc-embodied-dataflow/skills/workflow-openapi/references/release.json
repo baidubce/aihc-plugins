@@ -1,0 +1,6 @@
+{
+  "plugin": "aihc-embodied-dataflow",
+  "version": "1.0.0",
+  "marketplace": "aihc-plugins",
+  "repo": "baidubce/aihc-plugins"
+}

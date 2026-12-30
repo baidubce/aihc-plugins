@@ -5,6 +5,18 @@
   },
   "plugins": [
     {
+      "name": "aihc-embodied-dataflow",
+      "source": {
+        "source": "local",
+        "path": "./plugins/aihc-embodied-dataflow"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
       "name": "aihc-eval",
       "source": {
         "source": "local",
@@ -21,18 +33,6 @@
       "source": {
         "source": "local",
         "path": "./plugins/aihc-eval-openapi"
-      },
-      "policy": {
-        "installation": "AVAILABLE",
-        "authentication": "ON_INSTALL"
-      },
-      "category": "Developer Tools"
-    },
-    {
-      "name": "aihc-workflow-openapi",
-      "source": {
-        "source": "local",
-        "path": "./plugins/aihc-workflow-openapi"
       },
       "policy": {
         "installation": "AVAILABLE",
